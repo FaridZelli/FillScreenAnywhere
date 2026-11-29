@@ -16,7 +16,7 @@ const FILL_MODE_BUTTONS = {
 // Maps each fill mode value to the description shown below its switch.
 const FILL_MODE_HINTS = {
     manual: 'Fill the screen manually.',
-    auto: 'Fill the screen automatically (up to 1.2× zoom).',
+    auto: 'Fill the screen automatically (only up to 1.2× zoom).',
     remember: 'Save and restore the last zoom state.',
 };
 
@@ -32,6 +32,20 @@ const BACKGROUND_PLAY_HINTS = {
     off: 'Do not play videos in the background.',
     everywhere: 'Keep playing videos while using other apps.',
     custom: 'Keep playing videos while using other apps.\nOnly runs on these websites.',
+};
+
+// Maps each long-press action value to the identifier of its switch button.
+const LONG_PRESS_ACTION_BUTTONS = {
+    letterbox: 'longPressLetterbox',
+    fill: 'longPressFill',
+    off: 'longPressOff',
+};
+
+// Maps each long-press action value to the description shown below its switch.
+const LONG_PRESS_ACTION_HINTS = {
+    letterbox: 'Hold the full screen button to remove letterboxing.\nCrops 16:9 videos with 21:9 content.',
+    fill: 'Hold the full screen button to fill the screen.',
+    off: 'Do nothing while holding the full screen button.',
 };
 
 // ---- Elements and state ----------------------------------------------
@@ -50,6 +64,9 @@ let currentFillMode = DEFAULT_SETTINGS.fillMode;
 
 // Holds the currently selected background play mode.
 let currentBackgroundPlay = DEFAULT_SETTINGS.backgroundPlay;
+
+// Holds the currently selected long-press action.
+let currentLongPressAction = DEFAULT_SETTINGS.longPressAction;
 
 // ---- Interface helpers -----------------------------------------------
 
@@ -88,6 +105,15 @@ function setBackgroundPlay(mode) {
     $('backgroundPlayHint').textContent = BACKGROUND_PLAY_HINTS[mode];
 }
 
+// Updates the long-press action switch buttons and its description.
+function setLongPressAction(action) {
+    currentLongPressAction = action;
+    for (const [value, id] of Object.entries(LONG_PRESS_ACTION_BUTTONS)) {
+        $(id).classList.toggle('active', value === action);
+    }
+    $('longPressActionHint').textContent = LONG_PRESS_ACTION_HINTS[action];
+}
+
 // Fills every control with the values of a settings object.
 function render(settings) {
     setMode(settings.mode);
@@ -96,6 +122,7 @@ function render(settings) {
     setFillMode(settings.fillMode);
     setBackgroundPlay(settings.backgroundPlay);
     $('backgroundPlayList').value = settings.backgroundPlayList.join('\n');
+    setLongPressAction(settings.longPressAction);
     for (const key of toggleKeys) $(key).checked = settings[key];
 }
 
@@ -108,6 +135,7 @@ function save() {
         fillMode: currentFillMode,
         backgroundPlay: currentBackgroundPlay,
         backgroundPlayList: readList('backgroundPlayList'),
+        longPressAction: currentLongPressAction,
     };
     for (const key of toggleKeys) values[key] = $(key).checked;
     chrome.storage.local.set(values);
@@ -140,11 +168,17 @@ loadSettings((settings, isLargeScreen) => {
     }
     $('backgroundPlayList').addEventListener('input', save);
 
+    for (const [value, id] of Object.entries(LONG_PRESS_ACTION_BUTTONS)) {
+        $(id).addEventListener('click', () => { setLongPressAction(value); save(); });
+    }
+
     for (const key of toggleKeys) $(key).addEventListener('change', save);
 
-    // Restores and persists the defaults for the current screen size so later browser restarts never overwrite them.
+    // Wipes local storage, then persists the defaults for the current screen size so later browser restarts never overwrite them.
     $('restoreDefaults').addEventListener('click', () => {
-        chrome.storage.local.set(defaultSettings, () => render(defaultSettings));
+        chrome.storage.local.clear(() => {
+            chrome.storage.local.set(defaultSettings, () => render(defaultSettings));
+        });
     });
 
     document.documentElement.style.visibility = '';

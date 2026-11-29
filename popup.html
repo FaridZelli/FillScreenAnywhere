@@ -290,7 +290,7 @@
     <div class="seg-label">Mode</div>
     <div class="seg seg-compact">
       <button id="fillModeManual" class="active">Manual</button>
-      <button id="fillModeAuto">Auto fill</button>
+      <button id="fillModeAuto">Auto Fill</button>
       <button id="fillModeRemember">Remember</button>
     </div>
     <div class="hint" id="fillModeHint"></div>
@@ -311,11 +311,13 @@
 
       <hr>
 
-      <div class="row">
-        <label for="centerVideos">Center all videos</label>
-        <div class="switch"><input type="checkbox" id="centerVideos" checked><span class="slider"></span></div>
+      <div class="seg-label">Long-press full screen button</div>
+      <div class="seg seg-compact">
+        <button id="longPressLetterbox" class="active">Remove Letterboxing</button>
+        <button id="longPressFill">Fill Screen</button>
+        <button id="longPressOff">Off</button>
       </div>
-      <div class="hint">Force viewport-fit=cover in Chromium browsers.</div>
+      <div class="hint" id="longPressActionHint"></div>
 
       <div class="row">
         <label for="pinchGestures">Enable pinch gestures</label>
@@ -330,28 +332,34 @@
       <div class="hint">Smoothly transition in and out of zoom states.</div>
 
       <div class="row">
-        <label for="limitCropAll">Limit crop for all videos</label>
+        <label for="centerVideos">Center all videos</label>
+        <div class="switch"><input type="checkbox" id="centerVideos" checked><span class="slider"></span></div>
+      </div>
+      <div class="hint">Force viewport-fit=cover in all tabs.</div>
+
+      <div class="row">
+        <label for="limitCropAll">Limit maximum crop</label>
         <div class="switch"><input type="checkbox" id="limitCropAll" checked><span class="slider"></span></div>
       </div>
       <div class="hint">Prevent excessive horizontal/vertical cropping.</div>
 
       <div class="row">
-        <label for="limitCrop16By9">Limit crop for 16:9 videos</label>
-        <div class="switch"><input type="checkbox" id="limitCrop16By9"><span class="slider"></span></div>
+        <label for="hideCameraCutout">Hide camera cutout</label>
+        <div class="switch"><input type="checkbox" id="hideCameraCutout"><span class="slider"></span></div>
       </div>
-      <div class="hint">Hide camera cutouts and allow vertical crop.</div>
+      <div class="hint">Prevent cropping beyond 2:1 on 16:9 videos.</div>
+
+      <div class="row">
+        <label for="allowVerticalCrop">Extended vertical crop</label>
+        <div class="switch"><input type="checkbox" id="allowVerticalCrop"><span class="slider"></span></div>
+      </div>
+      <div class="hint">Zoom into vertical content inside horizontal videos.</div>
 
       <div class="row">
         <label for="hideButtons">Hide on-screen buttons</label>
         <div class="switch"><input type="checkbox" id="hideButtons"><span class="slider"></span></div>
       </div>
       <div class="hint">Do not show overlay buttons on the video player.</div>
-
-      <div class="row">
-        <label for="overrideYouTube">Enable YouTube overrides</label>
-        <div class="switch"><input type="checkbox" id="overrideYouTube"><span class="slider"></span></div>
-      </div>
-      <div class="hint">Fix numerous issues on YouTube's mobile site.<br>Hold the full screen button to remove letterboxing.</div>
     </details>
 
     <hr>

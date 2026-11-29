@@ -66,30 +66,27 @@
 
     // Stores the inline style of every on-screen button.
     const BUTTON_STYLE = `
-        background: rgba(28,28,28,0.8); color: #fff;
-        border: 0px; padding: 8px 14px;
-        border-radius: 28px; cursor: pointer; font-size: 14px; font-weight: 500;
-        opacity: 0.4; transition: opacity 0.2s, background 0.2s;
-        pointer-events: auto; backdrop-filter: blur(4px); font-family: sans-serif;
-        display: flex; align-items: center; gap: 6px; white-space: nowrap;
+    background: rgba(28,28,28,0.8); color: #fff;
+    border: 0px; padding: 8px 14px;
+    border-radius: 28px; cursor: pointer; font-size: 14px; font-weight: 500;
+    opacity: 0.4; transition: opacity 0.2s, background 0.2s;
+    pointer-events: auto; backdrop-filter: blur(4px); font-family: sans-serif;
+    display: flex; align-items: center; gap: 6px; white-space: nowrap;
     `;
 
     // Stores the inline style of the container that holds the on-screen buttons.
     const BUTTON_CONTAINER_STYLE = `
-        position: fixed; right: 12px; top: 25%; transform: translateY(-25%);
-        z-index: 2147483647; display: flex; flex-direction: column; gap: 10px;
-        pointer-events: none;
-        opacity: 0; visibility: hidden;
-        transition: opacity 0.25s ease, visibility 0.25s;
+    position: fixed; right: 12px; top: 25%; transform: translateY(-25%);
+    z-index: 2147483647; display: flex; flex-direction: column; gap: 10px;
+    pointer-events: none;
+    opacity: 0; visibility: hidden;
+    transition: opacity 0.25s ease, visibility 0.25s;
     `;
 
     // ---- Environment -----------------------------------------------------
 
-    // Stores the lowercase hostname of the current frame, which is used for YouTube detection and site matching.
+    // Stores the lowercase hostname of the current frame, which is used for site matching.
     const hostname = location.hostname.toLowerCase();
-
-    // Tells whether the current frame belongs to YouTube.
-    const isYouTube = YOUTUBE_DOMAINS.some((domain) => hostMatches(domain));
 
     // ---- State -----------------------------------------------------------
 
@@ -127,20 +124,29 @@
     // Holds the identifiers of the touch pointers that are currently down.
     const touchPointers = new Set();
 
-    // Tells whether a multi-finger touch gesture is in progress, so that YouTube must not see the rest of its touch events.
-    let hidingTouchesFromYouTube = false;
+    // Tells whether a multi-finger touch gesture is in progress, so that the page must not see the rest of its touch events.
+    let hidingTouches = false;
 
-    // Tells whether a multi-finger pointer gesture is in progress, so that YouTube must not see the rest of its pointer events.
-    let hidingPointersFromYouTube = false;
+    // Tells whether a multi-finger pointer gesture is in progress, so that the page must not see the rest of its pointer events.
+    let hidingPointers = false;
 
-    // Holds the touch that YouTube saw start, as its target and Touch object, so that the touch can be cancelled for YouTube. It is null when there is nothing to cancel.
-    let youTubeFirstTouch = null;
+    // Holds the first touch that the page saw start, as its target and Touch object, so that it can be cancelled if a second finger lands.
+    let firstTouch = null;
 
-    // Holds the touch pointer that YouTube saw start, as its target and pointer identifier, so that the pointer can be cancelled for YouTube. It is null when there is nothing to cancel.
-    let youTubeFirstPointer = null;
+    // Holds the first touch pointer that the page saw start, as its target and pointer identifier, so that it can be cancelled if a second finger lands.
+    let firstPointer = null;
 
-    // Holds the timer that recognizes a long press on the YouTube fullscreen button.
+    // Holds the timer that recognizes a long press on a fullscreen button.
     let longPressTimer = null;
+
+    // Holds the pointer identifier and starting coordinates of a pending long press, or null when none is active.
+    let longPressState = null;
+
+    // Tells whether a long press just triggered, so that the ensuing release and click events are suppressed.
+    let suppressLongPressRelease = false;
+
+    // Holds the fallback timer that clears suppressLongPressRelease if no click follows a long press.
+    let suppressReleaseTimer = null;
 
     // Holds the container of the on-screen buttons, or null while the buttons are hidden by the settings.
     let buttonContainer = null;
@@ -179,15 +185,12 @@
     }
 
     // Brings every fullscreen feature in line with the settings and with whether a fullscreen video is playing.
-    // The YouTube gesture block must be synced after the pinch gestures, because its listeners have to be registered after theirs.
     function syncFeatures() {
         const inFullscreen = Boolean(fullscreenEl);
-        const onYouTube = inFullscreen && isYouTube && settings.overrideYouTube;
         syncFeature(startSession, inFullscreen);
         syncFeature(startGestures, inFullscreen && settings.pinchGestures);
+        syncFeature(startLongPress, inFullscreen && settings.longPressAction !== 'off');
         syncFeature(startButtons, inFullscreen && !settings.hideButtons);
-        syncFeature(startYouTubeOverrides, onYouTube);
-        syncFeature(startYouTubeGestureBlock, onYouTube && settings.pinchGestures);
     }
 
     // ---- Site matching ---------------------------------------------------
@@ -234,9 +237,9 @@
         return best;
     }
 
-    // Returns the element that is scaled when zooming, which is the video itself except on YouTube.
+    // Returns the element that is scaled when zooming, preferring a known video wrapper container when present.
     function getZoomTarget(video) {
-        return (isYouTube && video.closest(YOUTUBE_ZOOM_CONTAINER_SELECTOR)) || video;
+        return video.closest(ZOOM_CONTAINER_SELECTOR) || video;
     }
 
     // Returns the distance in pixels between two touch points.
@@ -303,34 +306,48 @@
         return Math.abs(videoRatio - RATIO_16_9) < ASPECT_TOLERANCE;
     }
 
-    // Returns the horizontal (wider) and vertical (taller) aspect ratio crop bounds for a video, or null when no crop limit applies.
-    // The 16:9 limit overrides the general limit for 16:9 videos so it can tighten horizontal cropping while allowing vertical cropping.
+    // Returns the allowed cropped aspect ratio bounds [minVertical, maxHorizontal] for a video.
+    // Infinity for maxHorizontal and 0 for minVertical mean unrestricted; videoRatio for minVertical disallows vertical cropping.
     function getCropLimits(videoRatio) {
-        if (settings.limitCrop16By9 && is16By9(videoRatio)) {
-            return { maxHorizontal: RATIO_2_1, minVertical: RATIO_9_16 };
+        let maxHorizontal = Infinity;
+        let minVertical = 0;
+
+        if (settings.limitCropAll) {
+            if (videoRatio <= RATIO_3_2) {
+                maxHorizontal = RATIO_16_9;
+                minVertical = videoRatio;
+            } else if (videoRatio >= RATIO_2_1) {
+                maxHorizontal = RATIO_5_2;
+                minVertical = RATIO_16_9;
+            } else {
+                maxHorizontal = RATIO_5_2;
+                minVertical = RATIO_3_2;
+            }
         }
-        if (!settings.limitCropAll) return null;
-        if (videoRatio <= RATIO_3_2) {
-            return { maxHorizontal: RATIO_16_9, minVertical: Infinity };
+
+        if (settings.hideCameraCutout && is16By9(videoRatio)) {
+            maxHorizontal = Math.min(maxHorizontal, RATIO_2_1);
         }
-        if (videoRatio >= RATIO_2_1) {
-            return { maxHorizontal: RATIO_12_5, minVertical: RATIO_16_9 };
+
+        if (settings.allowVerticalCrop && videoRatio > 1) {
+            minVertical = Math.min(minVertical, 1 / videoRatio);
         }
-        return { maxHorizontal: RATIO_12_5, minVertical: RATIO_3_2 };
+
+        return { maxHorizontal, minVertical };
     }
 
-    // Limits a fill-screen scale so that videos are not cropped beyond their configured aspect ratio bounds.
-    function capScale(scale, videoRatio, screenRatio) {
-        const limits = getCropLimits(videoRatio);
-        if (!limits) return scale;
+    // Returns the fill-screen scale, clamped so the visible aspect ratio stays within the configured bounds.
+    function getFillScale(videoRatio, screenRatio) {
+        const { maxHorizontal, minVertical } = getCropLimits(videoRatio);
         if (screenRatio > videoRatio) {
-            return Math.min(scale, Math.max(1, limits.maxHorizontal / videoRatio));
+            const targetRatio = Math.max(videoRatio, Math.min(screenRatio, maxHorizontal));
+            return targetRatio / videoRatio;
         }
         if (screenRatio < videoRatio) {
-            if (!Number.isFinite(limits.minVertical)) return 1;
-            return Math.min(scale, Math.max(1, videoRatio / limits.minVertical));
+            const targetRatio = Math.min(videoRatio, Math.max(screenRatio, minVertical));
+            return videoRatio / targetRatio;
         }
-        return scale;
+        return 1;
     }
 
     // Returns the scale that a zoom mode would apply to the video, or one when the mode does not apply to this video.
@@ -340,8 +357,7 @@
         if (!ratios) return 1;
         const { videoRatio, screenRatio } = ratios;
         if (mode === ZOOM_FILL) {
-            const scale = Math.max(videoRatio / screenRatio, screenRatio / videoRatio);
-            return capScale(scale, videoRatio, screenRatio);
+            return getFillScale(videoRatio, screenRatio);
         }
         if (mode === ZOOM_LETTERBOX && is16By9(videoRatio)) {
             return LETTERBOX_SCALE;
@@ -554,129 +570,13 @@
         event.stopImmediatePropagation();
     }
 
-    // Starts tracking a pinch when exactly two fingers touch the screen.
-    function onTouchStart(event) {
-        if (event.touches.length === 2) {
-            blockTouchEvent(event);
-            pinchStartDistance = touchDistance(event.touches[0], event.touches[1]);
-            gestureDone = false;
-            cancelYouTubeTouch();
-        } else {
-            pinchStartDistance = null;
-        }
-    }
-
-    // Zooms in when the fingers spread apart and zooms out when they pinch together, once per gesture.
-    function onTouchMove(event) {
-        if (event.touches.length !== 2) return;
-        blockTouchEvent(event);
-        if (pinchStartDistance === null || gestureDone) return;
-        const delta = touchDistance(event.touches[0], event.touches[1]) - pinchStartDistance;
-        if (zoomMode === ZOOM_NONE && delta > PINCH_THRESHOLD) {
-            setZoom(ZOOM_FILL);
-            gestureDone = true;
-        } else if (zoomMode !== ZOOM_NONE && delta < -PINCH_THRESHOLD) {
-            setZoom(ZOOM_NONE);
-            gestureDone = true;
-        }
-    }
-
-    // Ends the current pinch when fewer than two fingers remain on the screen. It ignores the cancellations that the extension sends to YouTube.
-    function onTouchEnd(event) {
-        if (event.isTrusted && event.touches.length < 2) {
-            pinchStartDistance = null;
-            gestureDone = false;
-        }
-    }
-
-    // Tracks a touch pointer and hides multi-touch pointer events from the page.
-    function onPointerDown(event) {
-        if (event.pointerType !== 'touch') return;
-        touchPointers.add(event.pointerId);
-        if (touchPointers.size >= 2) event.stopImmediatePropagation();
-        if (touchPointers.size === 2) cancelYouTubeTouch();
-    }
-
-    // Hides pointer movement from the page while several touch pointers are down.
-    function onPointerMove(event) {
-        if (event.pointerType !== 'touch' || touchPointers.size < 2) return;
-        event.stopImmediatePropagation();
-    }
-
-    // Stops tracking a touch pointer that was lifted or cancelled. It ignores the cancellations that the extension sends to YouTube.
-    function onPointerEnd(event) {
-        if (!event.isTrusted || event.pointerType !== 'touch') return;
-        touchPointers.delete(event.pointerId);
-    }
-
-    // Listens for pinch gestures on the fullscreen element and disables the browser's own touch handling there. Stopping it restores the touch handling.
-    function startGestures(signal) {
-        const video = findVideo(fullscreenEl);
-        if (video) setStyle(video, 'touch-action', 'none', true);
-        setStyle(fullscreenEl, 'touch-action', 'none', true);
-
-        listenCapture(fullscreenEl, 'touchstart', onTouchStart, signal, false);
-        listenCapture(fullscreenEl, 'touchmove', onTouchMove, signal, false);
-        listenCapture(fullscreenEl, 'touchend', onTouchEnd, signal);
-        listenCapture(fullscreenEl, 'touchcancel', onTouchEnd, signal);
-        listenCapture(fullscreenEl, 'pointerdown', onPointerDown, signal);
-        listenCapture(fullscreenEl, 'pointermove', onPointerMove, signal);
-        listenCapture(fullscreenEl, 'pointerup', onPointerEnd, signal);
-        listenCapture(fullscreenEl, 'pointercancel', onPointerEnd, signal);
-
-        onStop(signal, () => {
-            restoreProperty('touch-action');
-            touchPointers.clear();
-            pinchStartDistance = null;
-            gestureDone = false;
-        });
-    }
-
-    // ---- Feature: YouTube overrides --------------------------------------
-
-    // Cancels a pending long press on the YouTube fullscreen button.
-    function cancelLongPress() {
-        clearTimeout(longPressTimer);
-        longPressTimer = null;
-    }
-
-    // Starts the long press timer when a single finger touches the YouTube fullscreen button. A long press toggles the letterbox removal.
-    function onFullscreenButtonTouchStart(event) {
-        if (event.touches.length !== 1 || !event.target.closest(YOUTUBE_FULLSCREEN_BUTTON_SELECTOR)) return;
-
-        cancelLongPress();
-        longPressTimer = setTimeout(() => {
-            longPressTimer = null;
-            if (navigator.vibrate) navigator.vibrate(LONG_PRESS_VIBRATION_MS);
-            setZoom(zoomMode === ZOOM_NONE ? ZOOM_LETTERBOX : ZOOM_NONE);
-        }, LONG_PRESS_MS);
-    }
-
-    // Suppresses every context menu inside the fullscreen YouTube player.
-    function onPlayerContextMenu(event) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-    }
-
-    // Runs every YouTube override. The overrides are the long press on the fullscreen button and the suppression of the context menu.
-    // The listeners sit on the fullscreen element, so they keep working when YouTube rebuilds its player controls.
-    function startYouTubeOverrides(signal) {
-        listenCapture(fullscreenEl, 'touchstart', onFullscreenButtonTouchStart, signal);
-        listenCapture(fullscreenEl, 'touchend', cancelLongPress, signal);
-        listenCapture(fullscreenEl, 'touchcancel', cancelLongPress, signal);
-        listenCapture(fullscreenEl, 'touchmove', cancelLongPress, signal);
-        listenCapture(fullscreenEl, 'contextmenu', onPlayerContextMenu, signal, false);
-
-        onStop(signal, cancelLongPress);
-    }
-
-    // Tells YouTube that the first finger that it saw touch down was cancelled, once a second finger lands.
-    // YouTube never sees the rest of the gesture, so without this it would keep waiting for that finger, and a press and hold to play at 2X speed would never end.
-    function cancelYouTubeTouch() {
-        const pointer = youTubeFirstPointer;
-        const touch = youTubeFirstTouch;
-        youTubeFirstPointer = null;
-        youTubeFirstTouch = null;
+    // Tells the page that the first finger it saw touch down was cancelled, once a second finger lands.
+    // The page never sees the rest of the gesture, so without this it would keep waiting for that finger, and a press-and-hold gesture would never end.
+    function cancelPageTouch() {
+        const pointer = firstPointer;
+        const touch = firstTouch;
+        firstPointer = null;
+        firstTouch = null;
 
         if (pointer && pointer.target.isConnected) {
             pointer.target.dispatchEvent(new PointerEvent('pointercancel', {
@@ -698,69 +598,254 @@
                     composed: true,
                 }));
             } catch (error) {
-                // Leaves YouTube alone on browsers that cannot construct touch events.
+                // Leaves the page alone on browsers that cannot construct touch events.
             }
         }
     }
 
-    // Hides touch events from YouTube while two or more fingers are down, so that its own swipe and pinch gestures cannot fire.
-    // Once a second finger has landed, it keeps hiding until the last finger lifts, so that a finger left over after the pinch is not read as a swipe.
-    // It also remembers the first finger, which YouTube sees before the second one lands, so that cancelYouTubeTouch can cancel it.
-    function onYouTubeGestureTouch(event) {
+    // Tracks touch starts for both pinch zooming and multi-finger gesture blocking.
+    // Remembers the first finger so cancelPageTouch can cancel it if a second finger lands, and hides all multi-finger events from the page.
+    function onTouchStart(event) {
         if (!event.isTrusted) return;
-        const ending = event.type === 'touchend' || event.type === 'touchcancel';
-        // An ending event no longer lists the fingers that it lifted in touches, so those are added back.
-        const fingers = event.touches.length + (ending ? event.changedTouches.length : 0);
 
-        if (event.type === 'touchstart' && fingers === 1) {
-            hidingTouchesFromYouTube = false;
-            youTubeFirstTouch = { target: event.target, touch: event.changedTouches[0] };
+        if (event.touches.length === 1) {
+            hidingTouches = false;
+            firstTouch = { target: event.target, touch: event.changedTouches[0] };
+            pinchStartDistance = null;
+            return;
         }
-        if (fingers >= 2) hidingTouchesFromYouTube = true;
 
-        const hiding = hidingTouchesFromYouTube;
-        if (ending && event.touches.length === 0) {
-            hidingTouchesFromYouTube = false;
-            youTubeFirstTouch = null;
+        if (event.touches.length >= 2) {
+            hidingTouches = true;
+            blockTouchEvent(event);
+            cancelPageTouch();
+            cancelLongPress();
+        }
+
+        if (event.touches.length === 2) {
+            pinchStartDistance = touchDistance(event.touches[0], event.touches[1]);
+            gestureDone = false;
+        } else {
+            pinchStartDistance = null;
+        }
+    }
+
+    // Zooms in when the fingers spread apart and zooms out when they pinch together, once per gesture.
+    // Keeps hiding leftover single-finger movement after a pinch until every finger lifts, so it is not read as a swipe.
+    function onTouchMove(event) {
+        if (!event.isTrusted) return;
+        if (event.touches.length >= 2) hidingTouches = true;
+        if (!hidingTouches) return;
+
+        blockTouchEvent(event);
+        if (event.touches.length !== 2 || pinchStartDistance === null || gestureDone) return;
+        const delta = touchDistance(event.touches[0], event.touches[1]) - pinchStartDistance;
+        if (zoomMode === ZOOM_NONE && delta > PINCH_THRESHOLD) {
+            setZoom(ZOOM_FILL);
+            gestureDone = true;
+        } else if (zoomMode !== ZOOM_NONE && delta < -PINCH_THRESHOLD) {
+            setZoom(ZOOM_NONE);
+            gestureDone = true;
+        }
+    }
+
+    // Ends the current pinch when fewer than two fingers remain, and keeps hiding touch endings from the page until the last finger lifts.
+    function onTouchEnd(event) {
+        if (!event.isTrusted) return;
+        if (event.touches.length < 2) {
+            pinchStartDistance = null;
+            gestureDone = false;
+        }
+
+        // An ending event no longer lists the lifted fingers in touches, so those are added back.
+        const fingers = event.touches.length + event.changedTouches.length;
+        if (fingers >= 2) hidingTouches = true;
+
+        const hiding = hidingTouches;
+        if (event.touches.length === 0) {
+            hidingTouches = false;
+            firstTouch = null;
         }
         if (hiding) event.stopImmediatePropagation();
     }
 
-    // Does the same for pointer events. The touch pointers are tracked by the pinch gestures, whose listeners run first on the same element.
-    function onYouTubeGesturePointer(event) {
+    // Tracks a touch pointer, remembers the first pointer for cancellation, and hides multi-touch pointer events from the page.
+    function onPointerDown(event) {
         if (!event.isTrusted || event.pointerType !== 'touch') return;
+        touchPointers.add(event.pointerId);
 
-        const ending = event.type === 'pointerup' || event.type === 'pointercancel';
-        const fingers = touchPointers.size + (ending ? 1 : 0);
-
-        if (event.type === 'pointerdown' && fingers === 1) {
-            hidingPointersFromYouTube = false;
-            youTubeFirstPointer = { target: event.target, pointerId: event.pointerId };
+        if (touchPointers.size === 1) {
+            hidingPointers = false;
+            firstPointer = { target: event.target, pointerId: event.pointerId };
+            return;
         }
-        if (fingers >= 2) hidingPointersFromYouTube = true;
 
-        const hiding = hidingPointersFromYouTube;
-        if (ending && touchPointers.size === 0) {
-            hidingPointersFromYouTube = false;
-            youTubeFirstPointer = null;
+        hidingPointers = true;
+        event.stopImmediatePropagation();
+        cancelPageTouch();
+        cancelLongPress();
+    }
+
+    // Hides touch pointer movement from the page for the remainder of any multi-finger gesture.
+    function onPointerMove(event) {
+        if (!event.isTrusted || event.pointerType !== 'touch') return;
+        if (touchPointers.size >= 2) hidingPointers = true;
+        if (hidingPointers) event.stopImmediatePropagation();
+    }
+
+    // Stops tracking a touch pointer that was lifted or cancelled, and keeps hiding pointer endings until the last finger lifts.
+    function onPointerEnd(event) {
+        if (!event.isTrusted || event.pointerType !== 'touch') return;
+        const hadPointer = touchPointers.delete(event.pointerId);
+        const fingers = touchPointers.size + (hadPointer ? 1 : 0);
+        if (fingers >= 2) hidingPointers = true;
+
+        const hiding = hidingPointers;
+        if (touchPointers.size === 0) {
+            hidingPointers = false;
+            firstPointer = null;
         }
         if (hiding) event.stopImmediatePropagation();
     }
 
-    // Disables YouTube's own swipe and pinch gestures while several fingers touch the screen. It runs after the pinch gestures, which it relies on.
-    function startYouTubeGestureBlock(signal) {
-        for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
-            listenCapture(fullscreenEl, type, onYouTubeGestureTouch, signal);
-        }
-        for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
-            listenCapture(fullscreenEl, type, onYouTubeGesturePointer, signal);
-        }
+    // Listens for pinch gestures on the fullscreen element, blocks competing page multi-touch gestures, and disables the browser's own touch handling there.
+    function startGestures(signal) {
+        const video = findVideo(fullscreenEl);
+        if (video) setStyle(video, 'touch-action', 'none', true);
+        setStyle(fullscreenEl, 'touch-action', 'none', true);
+
+        listenCapture(fullscreenEl, 'touchstart', onTouchStart, signal, false);
+        listenCapture(fullscreenEl, 'touchmove', onTouchMove, signal, false);
+        listenCapture(fullscreenEl, 'touchend', onTouchEnd, signal);
+        listenCapture(fullscreenEl, 'touchcancel', onTouchEnd, signal);
+        listenCapture(fullscreenEl, 'pointerdown', onPointerDown, signal);
+        listenCapture(fullscreenEl, 'pointermove', onPointerMove, signal);
+        listenCapture(fullscreenEl, 'pointerup', onPointerEnd, signal);
+        listenCapture(fullscreenEl, 'pointercancel', onPointerEnd, signal);
 
         onStop(signal, () => {
-            hidingTouchesFromYouTube = false;
-            hidingPointersFromYouTube = false;
-            youTubeFirstTouch = null;
-            youTubeFirstPointer = null;
+            restoreProperty('touch-action');
+            touchPointers.clear();
+            pinchStartDistance = null;
+            gestureDone = false;
+            hidingTouches = false;
+            hidingPointers = false;
+            firstTouch = null;
+            firstPointer = null;
+        });
+    }
+
+    // ---- Feature: long-press fullscreen button ---------------------------
+
+    // Cancels a pending long press on a fullscreen button.
+    function cancelLongPress() {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+        longPressState = null;
+    }
+
+    // Clears the release-suppression flag and its fallback timer.
+    function clearSuppressRelease() {
+        clearTimeout(suppressReleaseTimer);
+        suppressReleaseTimer = null;
+        suppressLongPressRelease = false;
+    }
+
+    // Finds a fullscreen button along the event path, including inside open shadow roots, while ignoring the fullscreen root, video containers, and the extension's own buttons.
+    function findFullscreenButton(event) {
+        const video = fullscreenEl && findVideo(fullscreenEl);
+        const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+        for (const node of path) {
+            if (node === fullscreenEl || node === document || node === window) break;
+            if (!(node instanceof Element)) continue;
+            if (buttonContainer && buttonContainer.contains(node)) return null;
+            if (node.matches(FULLSCREEN_BUTTON_SELECTOR)) {
+                if (video && node.contains(video)) continue;
+                return node;
+            }
+        }
+        return null;
+    }
+
+    // Starts the long-press timer when a primary pointer presses a fullscreen button.
+    function onLongPressPointerDown(event) {
+        if (!event.isTrusted) return;
+
+        // Cancels an active long press if a second pointer touches down.
+        if (longPressState && event.pointerId !== longPressState.pointerId) {
+            cancelLongPress();
+            return;
+        }
+        if (!event.isPrimary || event.button !== 0 || !findFullscreenButton(event)) return;
+
+        cancelLongPress();
+        clearSuppressRelease();
+        longPressState = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+        longPressTimer = setTimeout(() => {
+            longPressTimer = null;
+            suppressLongPressRelease = true;
+            if (navigator.vibrate) navigator.vibrate(LONG_PRESS_VIBRATION_MS);
+            const mode = settings.longPressAction === 'fill' ? ZOOM_FILL : ZOOM_LETTERBOX;
+            setZoom(zoomMode === ZOOM_NONE ? mode : ZOOM_NONE);
+        }, LONG_PRESS_MS);
+    }
+
+    // Cancels a pending long press if the pointer moves beyond the jitter tolerance before the timer completes.
+    function onLongPressPointerMove(event) {
+        if (!longPressState || !longPressTimer || event.pointerId !== longPressState.pointerId) return;
+        if (Math.hypot(event.clientX - longPressState.x, event.clientY - longPressState.y) > LONG_PRESS_MOVE_TOLERANCE) {
+            cancelLongPress();
+        }
+    }
+
+    // Ends a long-press interaction when the tracked pointer lifts or is cancelled, suppressing the release if the long press already triggered.
+    function onLongPressPointerEnd(event) {
+        if (!longPressState || event.pointerId !== longPressState.pointerId) return;
+        cancelLongPress();
+        if (!suppressLongPressRelease) return;
+
+        if (event.cancelable) event.preventDefault();
+        event.stopPropagation();
+        clearTimeout(suppressReleaseTimer);
+        suppressReleaseTimer = setTimeout(clearSuppressRelease, LONG_PRESS_SUPPRESS_MS);
+    }
+
+    // Suppresses touchend and mouseup from reaching the fullscreen button immediately after a long press triggers.
+    function onLongPressReleaseEvent(event) {
+        if (!suppressLongPressRelease) return;
+        if (event.cancelable) event.preventDefault();
+        event.stopPropagation();
+    }
+
+    // Suppresses the synthetic click that follows a triggered long press so the player does not exit fullscreen.
+    function onLongPressClick(event) {
+        if (!suppressLongPressRelease) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        clearSuppressRelease();
+    }
+
+    // Suppresses context menus on the fullscreen button while a long press is pending or just completed.
+    function onLongPressContextMenu(event) {
+        if (!longPressState && !suppressLongPressRelease) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }
+
+    // Listens for long presses on fullscreen buttons across all websites.
+    function startLongPress(signal) {
+        listenCapture(fullscreenEl, 'pointerdown', onLongPressPointerDown, signal);
+        listenCapture(fullscreenEl, 'pointermove', onLongPressPointerMove, signal);
+        listenCapture(fullscreenEl, 'pointerup', onLongPressPointerEnd, signal, false);
+        listenCapture(fullscreenEl, 'pointercancel', onLongPressPointerEnd, signal);
+        listenCapture(fullscreenEl, 'touchend', onLongPressReleaseEvent, signal, false);
+        listenCapture(fullscreenEl, 'mouseup', onLongPressReleaseEvent, signal);
+        listenCapture(fullscreenEl, 'click', onLongPressClick, signal, false);
+        listenCapture(fullscreenEl, 'contextmenu', onLongPressContextMenu, signal, false);
+
+        onStop(signal, () => {
+            cancelLongPress();
+            clearSuppressRelease();
         });
     }
 

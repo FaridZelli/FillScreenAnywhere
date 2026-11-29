@@ -6,8 +6,14 @@
 // Sets the distance, in pixels, that two fingers must travel before a pinch gesture is recognized.
 const PINCH_THRESHOLD = 40;
 
-// Sets how long, in milliseconds, the YouTube fullscreen button must be held to count as a long press.
+// Sets how long, in milliseconds, a fullscreen button must be held to count as a long press.
 const LONG_PRESS_MS = 550;
+
+// Sets the maximum distance, in pixels, a pointer may move before a pending long press is cancelled.
+const LONG_PRESS_MOVE_TOLERANCE = 10;
+
+// Sets how long, in milliseconds, to suppress stray release clicks after a long press triggers.
+const LONG_PRESS_SUPPRESS_MS = 400;
 
 // Sets the length, in milliseconds, of the haptic feedback that confirms a long press on devices that support it.
 const LONG_PRESS_VIBRATION_MS = 30;
@@ -36,9 +42,6 @@ const ZOOM_CLEANUP_MARGIN_MS = 50;
 // Defines the CSS transition that animates the zoom.
 const ZOOM_TRANSITION = `transform ${ZOOM_DURATION_MS}ms ease`;
 
-// Defines the 9:16 aspect ratio as a number.
-const RATIO_9_16 = 9 / 16;
-
 // Defines the 3:2 aspect ratio as a number.
 const RATIO_3_2 = 3 / 2;
 
@@ -48,8 +51,8 @@ const RATIO_16_9 = 16 / 9;
 // Defines the 2:1 aspect ratio as a number.
 const RATIO_2_1 = 2 / 1;
 
-// Defines the 12:5 aspect ratio as a number.
-const RATIO_12_5 = 12 / 5;
+// Defines the 5:2 aspect ratio as a number.
+const RATIO_5_2 = 5 / 2;
 
 // Sets how far a video ratio may differ from 16:9 and still count as a 16:9 video.
 const ASPECT_TOLERANCE = 0.08;
@@ -60,15 +63,59 @@ const FINE_POINTER_QUERY = '(hover: hover) and (pointer: fine)';
 // Sets the smallest screen dimension, in CSS pixels, that makes a device without a fine pointer count as a large screen.
 const LARGE_SCREEN_MIN_DIMENSION = 480;
 
-// Lists the domains, including their subdomains, that receive the YouTube handling.
-const YOUTUBE_DOMAINS = ['youtube.com', 'youtu.be', 'youtube-nocookie.com'];
+// Sets the selector that matches common fullscreen toggle buttons across video players.
+const FULLSCREEN_BUTTON_SELECTOR = [
+    '.ytp-fullscreen-button',
+    '.vjs-fullscreen-control',
+    '.jw-icon-fullscreen',
+    '.shaka-fullscreen-button',
+    '.fluid_control_fullscreen',
+    '.mejs__fullscreen-button',
+    '.mejs-fullscreen-button',
+    '.dplayer-full-icon',
+    '.art-control-fullscreen',
+    '.xgplayer-fullscreen',
+    '.fp-fullscreen',
+    '.bpx-player-ctrl-full',
+    '.bilibili-player-video-btn-fullscreen',
+    '.bmpui-ui-fullscreentogglebutton',
+    'media-fullscreen-button',
+    '[data-plyr="fullscreen"]',
+    '[data-fullscreen-button]',
+    '[data-a-target="player-fullscreen-button"]',
+    '[data-uia*="fullscreen" i]',
+    '[data-testid*="fullscreen" i]',
+    '#fullscreen',
+    '#fullscreen-btn',
+    '#fullscreen-button',
+    '#fullscreenBtn',
+    '#fullscreenButton',
+    '#btnFullscreen',
+    '#btn-fullscreen',
+    '#fs-btn',
+    '#fs-button',
+    '#toggle-fullscreen',
+    '#exit-fullscreen',
+    'button[id*="fullscreen" i]',
+    'button[id*="full-screen" i]',
+    'button[id*="full_screen" i]',
+    'button[class*="fullscreen" i]',
+    'button[class*="full-screen" i]',
+    'button[class*="full_screen" i]',
+    '[role="button"][id*="fullscreen" i]',
+    '[role="button"][id*="full-screen" i]',
+    '[role="button"][id*="full_screen" i]',
+    '[role="button"][class*="fullscreen" i]',
+    '[role="button"][class*="full-screen" i]',
+    '[role="button"][class*="full_screen" i]',
+    '[aria-label*="full screen" i]',
+    '[aria-label*="fullscreen" i]',
+    '[title*="full screen" i]',
+    '[title*="fullscreen" i]',
+].join(', ');
 
-// Sets the selector that matches the YouTube fullscreen button. The attribute matches are case-insensitive and also cover the exit button.
-const YOUTUBE_FULLSCREEN_BUTTON_SELECTOR =
-    '.ytp-fullscreen-button, button[aria-label*="full screen" i], button[title*="full screen" i]';
-
-// Sets the selector that matches the YouTube element that wraps the video, which is the element that is zoomed instead of the video itself.
-const YOUTUBE_ZOOM_CONTAINER_SELECTOR = '.html5-video-container';
+// Sets the selector for a video wrapper container that should be scaled instead of the video element directly when present.
+const ZOOM_CONTAINER_SELECTOR = '.html5-video-container';
 
 // ---- Defaults --------------------------------------------------------
 
@@ -78,11 +125,12 @@ const LARGE_SCREEN_STORAGE_KEY = 'isLargeScreen';
 // Sets the key under which the last zoom mode is stored.
 const LAST_ZOOM_STORAGE_KEY = 'lastZoomMode';
 
-// Defines the valid string values for multi-state settings, so corrupted or legacy storage never reaches the extension.
+// Defines the valid string values for multi-state settings, so corrupted storage never reaches the extension.
 const ALLOWED_SETTING_VALUES = Object.freeze({
     mode: Object.freeze(['deny', 'allow']),
     fillMode: Object.freeze(['manual', 'auto', 'remember']),
     backgroundPlay: Object.freeze(['off', 'everywhere', 'custom']),
+    longPressAction: Object.freeze(['letterbox', 'fill', 'off']),
 });
 
 // Defines the default settings that do not depend on the screen size.
@@ -97,12 +145,13 @@ const DEFAULT_SETTINGS = Object.freeze({
     pinchGestures: true,
     zoomAnimation: true,
     limitCropAll: true,
+    longPressAction: 'letterbox',
 });
 
 // Defines the default settings that depend on the screen size. Large and small screens are treated as equals.
 const SCREEN_SIZE_DEFAULTS = Object.freeze({
-    large: Object.freeze({ hideButtons: false, overrideYouTube: false, limitCrop16By9: false }),
-    small: Object.freeze({ hideButtons: true, overrideYouTube: true, limitCrop16By9: true }),
+    large: Object.freeze({ hideButtons: false, hideCameraCutout: false, allowVerticalCrop: false }),
+    small: Object.freeze({ hideButtons: true, hideCameraCutout: true, allowVerticalCrop: true }),
 });
 
 // ---- Shared settings loader ------------------------------------------
@@ -121,7 +170,7 @@ function buildDefaultSettings(isLargeScreen) {
     return { ...structuredClone(DEFAULT_SETTINGS), ...sizeDefaults };
 }
 
-// Tells whether a stored value is valid for the given setting key, so that corrupted or legacy storage never reaches the extension.
+// Tells whether a stored value is valid for the given setting key, so that corrupted storage never reaches the extension.
 function isValidSettingValue(key, value, reference) {
     if (key in ALLOWED_SETTING_VALUES) return ALLOWED_SETTING_VALUES[key].includes(value);
     if (Array.isArray(reference)) return Array.isArray(value) && value.every((item) => typeof item === 'string');
@@ -158,14 +207,9 @@ function resolveIsLargeScreen(callback) {
 // Missing defaults are persisted once on first run so that future browser restarts with a different screen size never change saved settings.
 function loadSettings(callback) {
     resolveIsLargeScreen((isLargeScreen) => {
-        chrome.storage.local.get(null, (result) => {
+        const settings = buildDefaultSettings(isLargeScreen);
+        chrome.storage.local.get(Object.keys(settings), (result) => {
             const stored = result || {};
-
-            // Preserves the screen size saved by an older version when initializing defaults during an upgrade.
-            const hasLegacyScreenSize = typeof stored[LARGE_SCREEN_STORAGE_KEY] === 'boolean';
-            const defaultsScreenSize = hasLegacyScreenSize ? stored[LARGE_SCREEN_STORAGE_KEY] : isLargeScreen;
-
-            const settings = buildDefaultSettings(defaultsScreenSize);
             const missingDefaults = {};
             for (const key of Object.keys(settings)) {
                 if (isValidSettingValue(key, stored[key], settings[key])) {
@@ -177,9 +221,6 @@ function loadSettings(callback) {
 
             if (Object.keys(missingDefaults).length > 0) {
                 chrome.storage.local.set(missingDefaults);
-            }
-            if (LARGE_SCREEN_STORAGE_KEY in stored) {
-                chrome.storage.local.remove(LARGE_SCREEN_STORAGE_KEY);
             }
 
             callback(settings, isLargeScreen);
