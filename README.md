@@ -21,8 +21,8 @@ Works on Firefox and Chromium (see [releases](https://github.com/FaridZelli/Fill
 > On hardened browsers, enable the "Allow for all sites" permission after installation.
 
 ## Mobile usage
-- Pinch in and out on your screen to toggle zoom
-- Long press the full screen button to remove letterboxing (YouTube only)
+- Pinch in and out on your screen to toggle zoom.
+- Long press the full screen button to remove letterboxing.
 
 ## Desktop usage
 - Look for the "Fill Screen" button on the right side.
