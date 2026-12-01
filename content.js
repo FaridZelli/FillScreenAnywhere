@@ -325,7 +325,7 @@
             }
         }
 
-        if (settings.hideCameraCutout && is16By9(videoRatio)) {
+        if (settings.hideCameraCutout && videoRatio < RATIO_2_1) {
             maxHorizontal = Math.min(maxHorizontal, RATIO_2_1);
         }
 

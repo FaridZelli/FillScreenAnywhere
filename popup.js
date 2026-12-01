@@ -36,16 +36,16 @@ const BACKGROUND_PLAY_HINTS = {
 
 // Maps each long-press action value to the identifier of its switch button.
 const LONG_PRESS_ACTION_BUTTONS = {
-    letterbox: 'longPressLetterbox',
     fill: 'longPressFill',
+    letterbox: 'longPressLetterbox',
     off: 'longPressOff',
 };
 
 // Maps each long-press action value to the description shown below its switch.
 const LONG_PRESS_ACTION_HINTS = {
-    letterbox: 'Hold the full screen button to remove letterboxing.\nCrops 16:9 videos with 21:9 content.',
     fill: 'Hold the full screen button to fill the screen.',
-    off: 'Do nothing while holding the full screen button.',
+    letterbox: 'Hold the full screen button to remove letterboxing.\nCrop to 21:9 content inside 16:9 videos.',
+    off: 'Holding the full screen button does nothing.',
 };
 
 // ---- Elements and state ----------------------------------------------

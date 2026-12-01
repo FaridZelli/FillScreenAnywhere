@@ -101,7 +101,7 @@ const ALLOWED_SETTING_VALUES = Object.freeze({
     mode: Object.freeze(['deny', 'allow']),
     fillMode: Object.freeze(['manual', 'auto', 'remember']),
     backgroundPlay: Object.freeze(['off', 'everywhere', 'custom']),
-    longPressAction: Object.freeze(['letterbox', 'fill', 'off']),
+    longPressAction: Object.freeze(['fill', 'letterbox', 'off']),
 });
 
 // Defines the default settings that do not depend on the screen size.
@@ -116,7 +116,7 @@ const DEFAULT_SETTINGS = Object.freeze({
     pinchGestures: true,
     zoomAnimation: true,
     limitCropAll: true,
-    longPressAction: 'letterbox',
+    longPressAction: 'fill',
 });
 
 // Defines the default settings that depend on the screen size. Large and small screens are treated as equals.
