@@ -579,28 +579,33 @@
     }
 
     // Makes the page abandon a touch pointer that it saw start and will never see end.
-    // Pages start long-press timers and tap checks on touch down and clear them when the finger moves away or lifts, and some ignore a bare cancel.
-    // YouTube's desktop player is one of them: it would open its own context menu a second later. So the pointer first moves away and is then cancelled.
+    // Cancels at the original position first so players that honor pointercancel abort immediately with zero movement.
+    // A move follows so players that ignore pointercancel still clear any pending long-press timer.
     function abandonPagePointer(target, pointerId, x, y) {
-        if (!target.isConnected) return;
+        if (!target || !target.isConnected) return;
+        const abandonedX = x + PAGE_TOUCH_ABANDON_DISTANCE <= window.innerWidth
+        ? x + PAGE_TOUCH_ABANDON_DISTANCE
+        : x - PAGE_TOUCH_ABANDON_DISTANCE;
         const init = { pointerId, pointerType: 'touch', isPrimary: true, bubbles: true, composed: true };
-        target.dispatchEvent(new PointerEvent('pointermove', { ...init, clientX: x + PAGE_TOUCH_ABANDON_DISTANCE, clientY: y }));
-        target.dispatchEvent(new PointerEvent('pointercancel', init));
+        target.dispatchEvent(new PointerEvent('pointercancel', { ...init, clientX: x, clientY: y }));
+        target.dispatchEvent(new PointerEvent('pointermove', { ...init, clientX: abandonedX, clientY: y }));
     }
 
     // Makes the page abandon a touch that it saw start and will never see end, in the same way as abandonPagePointer does for pointer events.
-    // The touch is also ended, because YouTube's desktop player ignores a cancel and would otherwise keep believing that a finger is down.
-    // It would then keep its controls on screen and spend the next tap on ending that touch. The finger has already moved away, so the page does not read the end as a tap.
-    // Pages that do honor the cancel have reset by then, so the end finds nothing to act on.
-    function abandonPageTouch(target, identifier, x, y) {
-        if (!target.isConnected) return;
+    // Dispatches touchcancel at the original coordinates first so players that honor touchcancel abort before seeing any movement, rather than reading a swipe.
+    // Follows with touchmove and touchend so players that ignore touchcancel clear their long-press timer and active touch state without reading a tap.
+    function abandonPageTouch(target, touch) {
+        if (!target || !target.isConnected || !touch) return;
+        const { identifier, clientX: x, clientY: y } = touch;
+        const abandonedX = x + PAGE_TOUCH_ABANDON_DISTANCE <= window.innerWidth
+        ? x + PAGE_TOUCH_ABANDON_DISTANCE
+        : x - PAGE_TOUCH_ABANDON_DISTANCE;
         try {
-            const moved = new Touch({ identifier, target, clientX: x + PAGE_TOUCH_ABANDON_DISTANCE, clientY: y });
+            const moved = new Touch({ identifier, target, clientX: abandonedX, clientY: y });
             const init = { bubbles: true, cancelable: true, composed: true, view: window };
+            target.dispatchEvent(new TouchEvent('touchcancel', { ...init, touches: [], targetTouches: [], changedTouches: [touch] }));
             target.dispatchEvent(new TouchEvent('touchmove', { ...init, touches: [moved], targetTouches: [moved], changedTouches: [moved] }));
-            for (const type of ['touchcancel', 'touchend']) {
-                target.dispatchEvent(new TouchEvent(type, { ...init, touches: [], targetTouches: [], changedTouches: [moved] }));
-            }
+            target.dispatchEvent(new TouchEvent('touchend', { ...init, touches: [], targetTouches: [], changedTouches: [moved] }));
         } catch (error) {
             // Leaves the page alone on browsers that cannot construct touch events.
         }
@@ -614,7 +619,7 @@
         firstPointer = null;
         firstTouch = null;
         if (pointer) abandonPagePointer(pointer.target, pointer.pointerId, pointer.x, pointer.y);
-        if (touch) abandonPageTouch(touch.target, touch.touch.identifier, touch.touch.clientX, touch.touch.clientY);
+        if (touch) abandonPageTouch(touch.target, touch.touch);
     }
 
     // Tracks touch starts for both pinch zooming and multi-finger gesture blocking.
@@ -796,11 +801,12 @@
     // Tells the page to forget the finger of a long press that just triggered. The page never sees that finger lift, so its own hold timer would otherwise open its context menu.
     function abandonLongPressTouch() {
         const press = longPressState;
-        if (!press || press.pointerType !== 'touch') return;
+        const touch = firstTouch;
         firstPointer = null;
         firstTouch = null;
+        if (!press || press.pointerType !== 'touch') return;
         abandonPagePointer(press.target, press.pointerId, press.x, press.y);
-        abandonPageTouch(press.target, press.pointerId, press.x, press.y);
+        if (touch) abandonPageTouch(touch.target, touch.touch);
     }
 
     // Starts the long-press timer when a primary pointer presses a fullscreen button.
