@@ -15,6 +15,14 @@ const LONG_PRESS_MOVE_TOLERANCE = 10;
 // Sets how long, in milliseconds, to suppress stray release clicks after a long press triggers.
 const LONG_PRESS_SUPPRESS_MS = 400;
 
+// Sets how long, in milliseconds, ghost context menus and clicks are swallowed after each multi-finger touch event.
+// It must outlast the browser's own 500 ms long-press delay, because a held pinch makes the browser report a long press that nobody made.
+const GESTURE_SUPPRESS_MS = 500;
+
+// Sets the distance, in pixels, that a finger is reported to move away when the page is told to abandon it.
+// Pages clear their own long-press timers and tap checks only once a finger has moved beyond their tolerance, so this must be well above it.
+const PAGE_TOUCH_ABANDON_DISTANCE = 80;
+
 // Sets the length, in milliseconds, of the haptic feedback that confirms a long press on devices that support it.
 const LONG_PRESS_VIBRATION_MS = 30;
 
@@ -116,13 +124,12 @@ const DEFAULT_SETTINGS = Object.freeze({
     pinchGestures: true,
     zoomAnimation: true,
     limitCropAll: true,
-    longPressAction: 'fill',
 });
 
 // Defines the default settings that depend on the screen size. Large and small screens are treated as equals.
 const SCREEN_SIZE_DEFAULTS = Object.freeze({
-    large: Object.freeze({ hideButtons: false, hideCameraCutout: false, allowVerticalCrop: false }),
-    small: Object.freeze({ hideButtons: true, hideCameraCutout: true, allowVerticalCrop: true }),
+    large: Object.freeze({ hideButtons: false, hideCameraCutout: false, allowVerticalCrop: false, longPressAction: 'off' }),
+    small: Object.freeze({ hideButtons: true, hideCameraCutout: true, allowVerticalCrop: true, longPressAction: 'fill' }),
 });
 
 // ---- Shared settings loader ------------------------------------------

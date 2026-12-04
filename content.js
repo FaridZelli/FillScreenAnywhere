@@ -48,6 +48,9 @@
     // Lists the events that reveal the on-screen buttons when the user interacts with the page.
     const INTERACTION_EVENTS = ['mousemove', 'keydown', 'touchstart', 'pointerdown'];
 
+    // Lists the events that the browser synthesizes from a touch gesture and that pages read as a right click, a tap, or a click.
+    const GHOST_EVENT_TYPES = ['contextmenu', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick'];
+
     // Stores the icon of the fill button.
     const ICON_FILL = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-arrows-maximize" style="width: 20px; height: 20px; flex-shrink: 0;"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M16 4l4 0l0 4"/><path d="M14 10l6 -6"/><path d="M8 20l-4 0l0 -4"/><path d="M4 20l6 -6"/><path d="M16 20l4 0l0 -4"/><path d="M14 14l6 6"/><path d="M8 4l-4 0l0 4"/><path d="M4 4l6 6"/></svg>`;
 
@@ -133,8 +136,12 @@
     // Holds the first touch that the page saw start, as its target and Touch object, so that it can be cancelled if a second finger lands.
     let firstTouch = null;
 
-    // Holds the first touch pointer that the page saw start, as its target and pointer identifier, so that it can be cancelled if a second finger lands.
+    // Holds the first touch pointer that the page saw start, as its target, pointer identifier and starting coordinates, so that it can be abandoned if a second finger lands.
     let firstPointer = null;
+
+    // Holds the time, as a performance.now() value, until which ghost events from a multi-finger gesture are swallowed.
+    // It is pushed forward by every multi-finger event, so it expires on its own even if the end of a gesture is never reported.
+    let ghostGuardUntil = 0;
 
     // Holds the timer that recognizes a long press on a fullscreen button.
     let longPressTimer = null;
@@ -188,6 +195,7 @@
     function syncFeatures() {
         const inFullscreen = Boolean(fullscreenEl);
         syncFeature(startSession, inFullscreen);
+        syncFeature(startGhostGuard, inFullscreen);
         syncFeature(startGestures, inFullscreen && settings.pinchGestures);
         syncFeature(startLongPress, inFullscreen && settings.longPressAction !== 'off');
         syncFeature(startButtons, inFullscreen && !settings.hideButtons);
@@ -570,37 +578,43 @@
         event.stopImmediatePropagation();
     }
 
-    // Tells the page that the first finger it saw touch down was cancelled, once a second finger lands.
+    // Makes the page abandon a touch pointer that it saw start and will never see end.
+    // Pages start long-press timers and tap checks on touch down and clear them when the finger moves away or lifts, and some ignore a bare cancel.
+    // YouTube's desktop player is one of them: it would open its own context menu a second later. So the pointer first moves away and is then cancelled.
+    function abandonPagePointer(target, pointerId, x, y) {
+        if (!target.isConnected) return;
+        const init = { pointerId, pointerType: 'touch', isPrimary: true, bubbles: true, composed: true };
+        target.dispatchEvent(new PointerEvent('pointermove', { ...init, clientX: x + PAGE_TOUCH_ABANDON_DISTANCE, clientY: y }));
+        target.dispatchEvent(new PointerEvent('pointercancel', init));
+    }
+
+    // Makes the page abandon a touch that it saw start and will never see end, in the same way as abandonPagePointer does for pointer events.
+    // The touch is also ended, because YouTube's desktop player ignores a cancel and would otherwise keep believing that a finger is down.
+    // It would then keep its controls on screen and spend the next tap on ending that touch. The finger has already moved away, so the page does not read the end as a tap.
+    // Pages that do honor the cancel have reset by then, so the end finds nothing to act on.
+    function abandonPageTouch(target, identifier, x, y) {
+        if (!target.isConnected) return;
+        try {
+            const moved = new Touch({ identifier, target, clientX: x + PAGE_TOUCH_ABANDON_DISTANCE, clientY: y });
+            const init = { bubbles: true, cancelable: true, composed: true, view: window };
+            target.dispatchEvent(new TouchEvent('touchmove', { ...init, touches: [moved], targetTouches: [moved], changedTouches: [moved] }));
+            for (const type of ['touchcancel', 'touchend']) {
+                target.dispatchEvent(new TouchEvent(type, { ...init, touches: [], targetTouches: [], changedTouches: [moved] }));
+            }
+        } catch (error) {
+            // Leaves the page alone on browsers that cannot construct touch events.
+        }
+    }
+
+    // Abandons the first finger that the page saw touch down, once a second finger lands.
     // The page never sees the rest of the gesture, so without this it would keep waiting for that finger, and a press-and-hold gesture would never end.
     function cancelPageTouch() {
         const pointer = firstPointer;
         const touch = firstTouch;
         firstPointer = null;
         firstTouch = null;
-
-        if (pointer && pointer.target.isConnected) {
-            pointer.target.dispatchEvent(new PointerEvent('pointercancel', {
-                pointerId: pointer.pointerId,
-                pointerType: 'touch',
-                isPrimary: true,
-                bubbles: true,
-                composed: true,
-            }));
-        }
-
-        if (touch && touch.target.isConnected) {
-            try {
-                touch.target.dispatchEvent(new TouchEvent('touchcancel', {
-                    touches: [],
-                    targetTouches: [],
-                    changedTouches: [touch.touch],
-                    bubbles: true,
-                    composed: true,
-                }));
-            } catch (error) {
-                // Leaves the page alone on browsers that cannot construct touch events.
-            }
-        }
+        if (pointer) abandonPagePointer(pointer.target, pointer.pointerId, pointer.x, pointer.y);
+        if (touch) abandonPageTouch(touch.target, touch.touch.identifier, touch.touch.clientX, touch.touch.clientY);
     }
 
     // Tracks touch starts for both pinch zooming and multi-finger gesture blocking.
@@ -617,6 +631,7 @@
 
         if (event.touches.length >= 2) {
             hidingTouches = true;
+            armGhostGuard();
             blockTouchEvent(event);
             cancelPageTouch();
             cancelLongPress();
@@ -637,6 +652,7 @@
         if (event.touches.length >= 2) hidingTouches = true;
         if (!hidingTouches) return;
 
+        armGhostGuard();
         blockTouchEvent(event);
         if (event.touches.length !== 2 || pinchStartDistance === null || gestureDone) return;
         const delta = touchDistance(event.touches[0], event.touches[1]) - pinchStartDistance;
@@ -666,7 +682,10 @@
             hidingTouches = false;
             firstTouch = null;
         }
-        if (hiding) event.stopImmediatePropagation();
+        if (hiding) {
+            armGhostGuard();
+            event.stopImmediatePropagation();
+        }
     }
 
     // Tracks a touch pointer, remembers the first pointer for cancellation, and hides multi-touch pointer events from the page.
@@ -676,11 +695,12 @@
 
         if (touchPointers.size === 1) {
             hidingPointers = false;
-            firstPointer = { target: event.target, pointerId: event.pointerId };
+            firstPointer = { target: event.target, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
             return;
         }
 
         hidingPointers = true;
+        armGhostGuard();
         event.stopImmediatePropagation();
         cancelPageTouch();
         cancelLongPress();
@@ -690,7 +710,10 @@
     function onPointerMove(event) {
         if (!event.isTrusted || event.pointerType !== 'touch') return;
         if (touchPointers.size >= 2) hidingPointers = true;
-        if (hidingPointers) event.stopImmediatePropagation();
+        if (hidingPointers) {
+            armGhostGuard();
+            event.stopImmediatePropagation();
+        }
     }
 
     // Stops tracking a touch pointer that was lifted or cancelled, and keeps hiding pointer endings until the last finger lifts.
@@ -705,7 +728,10 @@
             hidingPointers = false;
             firstPointer = null;
         }
-        if (hiding) event.stopImmediatePropagation();
+        if (hiding) {
+            armGhostGuard();
+            event.stopImmediatePropagation();
+        }
     }
 
     // Listens for pinch gestures on the fullscreen element, blocks competing page multi-touch gestures, and disables the browser's own touch handling there.
@@ -767,6 +793,16 @@
         return null;
     }
 
+    // Tells the page to forget the finger of a long press that just triggered. The page never sees that finger lift, so its own hold timer would otherwise open its context menu.
+    function abandonLongPressTouch() {
+        const press = longPressState;
+        if (!press || press.pointerType !== 'touch') return;
+        firstPointer = null;
+        firstTouch = null;
+        abandonPagePointer(press.target, press.pointerId, press.x, press.y);
+        abandonPageTouch(press.target, press.pointerId, press.x, press.y);
+    }
+
     // Starts the long-press timer when a primary pointer presses a fullscreen button.
     function onLongPressPointerDown(event) {
         if (!event.isTrusted) return;
@@ -780,18 +816,20 @@
 
         cancelLongPress();
         clearSuppressRelease();
-        longPressState = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+        longPressState = { pointerId: event.pointerId, pointerType: event.pointerType, target: event.target, x: event.clientX, y: event.clientY };
         longPressTimer = setTimeout(() => {
             longPressTimer = null;
             suppressLongPressRelease = true;
             if (navigator.vibrate) navigator.vibrate(LONG_PRESS_VIBRATION_MS);
             const mode = settings.longPressAction === 'fill' ? ZOOM_FILL : ZOOM_LETTERBOX;
             setZoom(zoomMode === ZOOM_NONE ? mode : ZOOM_NONE);
+            abandonLongPressTouch();
         }, LONG_PRESS_MS);
     }
 
     // Cancels a pending long press if the pointer moves beyond the jitter tolerance before the timer completes.
     function onLongPressPointerMove(event) {
+        if (!event.isTrusted) return;
         if (!longPressState || !longPressTimer || event.pointerId !== longPressState.pointerId) return;
         if (Math.hypot(event.clientX - longPressState.x, event.clientY - longPressState.y) > LONG_PRESS_MOVE_TOLERANCE) {
             cancelLongPress();
@@ -800,6 +838,7 @@
 
     // Ends a long-press interaction when the tracked pointer lifts or is cancelled, suppressing the release if the long press already triggered.
     function onLongPressPointerEnd(event) {
+        if (!event.isTrusted) return;
         if (!longPressState || event.pointerId !== longPressState.pointerId) return;
         cancelLongPress();
         if (!suppressLongPressRelease) return;
@@ -812,7 +851,7 @@
 
     // Suppresses touchend and mouseup from reaching the fullscreen button immediately after a long press triggers.
     function onLongPressReleaseEvent(event) {
-        if (!suppressLongPressRelease) return;
+        if (!event.isTrusted || !suppressLongPressRelease) return;
         if (event.cancelable) event.preventDefault();
         event.stopPropagation();
     }
@@ -825,13 +864,6 @@
         clearSuppressRelease();
     }
 
-    // Suppresses context menus on the fullscreen button while a long press is pending or just completed.
-    function onLongPressContextMenu(event) {
-        if (!longPressState && !suppressLongPressRelease) return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-    }
-
     // Listens for long presses on fullscreen buttons across all websites.
     function startLongPress(signal) {
         listenCapture(fullscreenEl, 'pointerdown', onLongPressPointerDown, signal);
@@ -841,11 +873,40 @@
         listenCapture(fullscreenEl, 'touchend', onLongPressReleaseEvent, signal, false);
         listenCapture(fullscreenEl, 'mouseup', onLongPressReleaseEvent, signal);
         listenCapture(fullscreenEl, 'click', onLongPressClick, signal, false);
-        listenCapture(fullscreenEl, 'contextmenu', onLongPressContextMenu, signal, false);
 
         onStop(signal, () => {
             cancelLongPress();
             clearSuppressRelease();
+        });
+    }
+
+    // ---- Feature: ghost event guard --------------------------------------
+
+    // Extends the time during which ghost events are swallowed.
+    function armGhostGuard() {
+        ghostGuardUntil = performance.now() + GESTURE_SUPPRESS_MS;
+    }
+
+    // Swallows the context menus and clicks that the browser synthesizes from touch gestures that the extension owns.
+    // A pinch hides its touch events from the page, which also hides the finger movement from the browser's own gesture detection.
+    // The browser then reports a long press 500 ms in, or a tap when the fingers lift, and players such as YouTube's desktop player answer with their own menu or a play/pause.
+    // Context menus are also swallowed while a long press on a fullscreen button is pending or has just triggered.
+    function onGhostEvent(event) {
+        if (!event.isTrusted) return;
+        if (buttonContainer && event.target instanceof Node && buttonContainer.contains(event.target)) return;
+        const afterGesture = performance.now() < ghostGuardUntil;
+        const duringLongPress = event.type === 'contextmenu' && Boolean(longPressState || suppressLongPressRelease);
+        if (!afterGesture && !duringLongPress) return;
+        if (event.cancelable) event.preventDefault();
+        event.stopImmediatePropagation();
+    }
+
+    // Listens on the window, which is the first place that an event reaches in the capture phase.
+    // Players register their own capturing listeners on the fullscreen element or on its ancestors, and a listener there would run before one on the fullscreen element.
+    function startGhostGuard(signal) {
+        for (const type of GHOST_EVENT_TYPES) listenCapture(window, type, onGhostEvent, signal, false);
+        onStop(signal, () => {
+            ghostGuardUntil = 0;
         });
     }
 
