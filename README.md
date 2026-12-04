@@ -24,7 +24,7 @@ Works on Firefox and Chromium (see [releases](https://github.com/FaridZelli/Fill
 - Pinch in and out on your screen or hold the full screen button to toggle zoom.
 
 ## Desktop usage
-- Look for the "Fill Screen" button on the right side.
+- Look for the controls on the right side.
 ### Firefox only
 - Fill Screen shortcut: `Ctrl+Alt+F`
 - Remove Letterboxing shortcut: `Ctrl+Alt+L`
