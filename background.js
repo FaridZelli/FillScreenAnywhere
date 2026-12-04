@@ -3,7 +3,7 @@
 
 if (chrome.commands) {
     chrome.commands.onCommand.addListener((command) => {
-        if (command === "fill-screen" || command === "remove-letterbox") {
+        if (command === "fill-screen" || command === "remove-letterbox" || command === "freeform-zoom") {
             chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
                 if (!tabs[0]) return;
 

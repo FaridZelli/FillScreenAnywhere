@@ -29,6 +29,14 @@ const LONG_PRESS_VIBRATION_MS = 30;
 // Sets the scale that removes letterboxing by cropping exactly one quarter of the video, which is the reciprocal of 0.75.
 const LETTERBOX_SCALE = 1.333333;
 
+// Sets the default, minimum, and maximum zoom scales for Freeform Zoom mode.
+const FREEFORM_DEFAULT_ZOOM = 1.5;
+const FREEFORM_MIN_ZOOM = 1;
+const FREEFORM_MAX_ZOOM = 10;
+
+// Sets the minimum pointer movement, in pixels, before a left-click drag starts panning in Freeform Zoom mode.
+const FREEFORM_DRAG_THRESHOLD = 4;
+
 // Sets how long, in milliseconds, the on-screen buttons stay visible after the last interaction.
 const UI_HIDE_DELAY = 3000;
 
@@ -109,7 +117,7 @@ const ALLOWED_SETTING_VALUES = Object.freeze({
     mode: Object.freeze(['deny', 'allow']),
     fillMode: Object.freeze(['manual', 'auto', 'remember']),
     backgroundPlay: Object.freeze(['off', 'everywhere', 'custom']),
-    longPressAction: Object.freeze(['fill', 'letterbox', 'off']),
+    longPressAction: Object.freeze(['off', 'fill', 'letterbox', 'freeform']),
 });
 
 // Defines the default settings that do not depend on the screen size.
@@ -129,7 +137,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 // Defines the default settings that depend on the screen size. Large and small screens are treated as equals.
 const SCREEN_SIZE_DEFAULTS = Object.freeze({
     large: Object.freeze({ hideButtons: false, hideCameraCutout: false, allowVerticalCrop: false, longPressAction: 'off' }),
-    small: Object.freeze({ hideButtons: true, hideCameraCutout: true, allowVerticalCrop: true, longPressAction: 'fill' }),
+    small: Object.freeze({ hideButtons: true, hideCameraCutout: true, allowVerticalCrop: true, longPressAction: 'freeform' }),
 });
 
 // ---- Shared settings loader ------------------------------------------

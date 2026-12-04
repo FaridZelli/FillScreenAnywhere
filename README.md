@@ -28,6 +28,7 @@ Works on Firefox and Chromium (see [releases](https://github.com/FaridZelli/Fill
 ### Firefox only
 - Fill Screen shortcut: `Ctrl+Alt+F`
 - Remove Letterboxing shortcut: `Ctrl+Alt+L`
+- Freeform Zoom shortcut: `Ctrl+Alt+U`
 > See [Manage extension shortcuts in Firefox](https://support.mozilla.org/en-US/kb/manage-extension-shortcuts-firefox) for more info.
 
 ## Features

@@ -34,7 +34,10 @@
     // Identifies the zoom mode that crops the letterbox bars off the video.
     const ZOOM_LETTERBOX = 2;
 
-    // Turns a stored value into a zoom mode. Anything that is not a known zoom-in mode counts as ZOOM_NONE, so corrupted storage never reaches the extension.
+    // Identifies the freeform zoom and pan mode. It is omitted from Remember state storage.
+    const ZOOM_FREEFORM = 3;
+
+    // Turns a stored value into a zoom mode. Anything that is not a remembered zoom-in mode counts as ZOOM_NONE, so corrupted storage never reaches the extension.
     function toZoomMode(value) {
         return value === ZOOM_FILL || value === ZOOM_LETTERBOX ? value : ZOOM_NONE;
     }
@@ -43,6 +46,14 @@
     const COMMAND_ZOOM_MODES = {
         'fill-screen': ZOOM_FILL,
         'remove-letterbox': ZOOM_LETTERBOX,
+        'freeform-zoom': ZOOM_FREEFORM,
+    };
+
+    // Maps long-press setting values to the zoom modes that they toggle.
+    const LONG_PRESS_ZOOM_MODES = {
+        fill: ZOOM_FILL,
+        letterbox: ZOOM_LETTERBOX,
+        freeform: ZOOM_FREEFORM,
     };
 
     // Lists the events that reveal the on-screen buttons when the user interacts with the page.
@@ -60,11 +71,15 @@
     // Stores the icon of the letterbox button.
     const ICON_LETTERBOX = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-crop"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M7 4v12a1 1 0 0 0 1 1h12" /><path d="M4 7h12a1 1 0 0 1 1 1v12" /></svg>`;
 
+    // Stores the icon of the freeform zoom button.
+    const ICON_FREEFORM = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-zoom" style="width: 20px; height: 20px; flex-shrink: 0;"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0" /><path d="M21 21l-6 -6" /></svg>`;
+
     // Maps each zoom mode to the label and icon of the on-screen button that selects it. The no-zoom mode is the reset button.
     const BUTTON_DEFINITIONS = {
         [ZOOM_NONE]: { label: 'Reset', icon: ICON_RESET },
         [ZOOM_FILL]: { label: 'Fill Screen', icon: ICON_FILL },
         [ZOOM_LETTERBOX]: { label: 'Remove Letterboxing', icon: ICON_LETTERBOX },
+        [ZOOM_FREEFORM]: { label: 'Freeform Zoom', icon: ICON_FREEFORM },
     };
 
     // Stores the inline style of every on-screen button.
@@ -84,6 +99,38 @@
     pointer-events: none;
     opacity: 0; visibility: hidden;
     transition: opacity 0.25s ease, visibility 0.25s;
+    `;
+
+    // Stores the inline styles of the vertical zoom slider shown in Freeform Zoom mode.
+    const SLIDER_WRAPPER_STYLE = `
+    background: rgba(28,28,28,0.8);
+    border-radius: 28px; padding: 14px 0;
+    width: 40px; height: 160px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    align-self: flex-end; cursor: pointer;
+    opacity: 0.4; transition: opacity 0.2s, background 0.2s;
+    pointer-events: auto; backdrop-filter: blur(4px);
+    touch-action: none; user-select: none;
+    `;
+
+    const SLIDER_TRACK_STYLE = `
+    position: relative; width: 4px; height: 100%;
+    background: rgba(255,255,255,0.28); border-radius: 999px;
+    pointer-events: none;
+    `;
+
+    const SLIDER_FILL_STYLE = `
+    position: absolute; left: 0; right: 0; bottom: 0;
+    background: #ff5500; border-radius: 999px;
+    pointer-events: none;
+    `;
+
+    const SLIDER_THUMB_STYLE = `
+    position: absolute; left: 50%; width: 16px; height: 16px;
+    border-radius: 50%; background: #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+    transform: translate(-50%, 50%);
+    pointer-events: none;
     `;
 
     // ---- Environment -----------------------------------------------------
@@ -109,6 +156,12 @@
     // It is kept in memory so that entering fullscreen can apply it instantly, and it follows the stored value across frames and tabs.
     let lastZoomMode = ZOOM_NONE;
 
+    // Holds the active Freeform Zoom scale and normalized pan coordinates (fractions of unscaled video width/height).
+    let freeformScale = FREEFORM_DEFAULT_ZOOM;
+    let appliedFreeformScale = 1;
+    let freeformNormX = 0;
+    let freeformNormY = 0;
+
     // Holds the timer that restores the temporary zoom styles once the zoom-out animation ends.
     let zoomCleanupTimer = null;
 
@@ -123,6 +176,9 @@
 
     // Tells whether the current pinch has already triggered its zoom.
     let gestureDone = false;
+
+    // Holds the previous two-finger pinch distance and midpoint during Freeform Zoom touch navigation.
+    let freeformPinchPrev = null;
 
     // Holds the identifiers of the touch pointers that are currently down.
     const touchPointers = new Set();
@@ -157,6 +213,11 @@
 
     // Holds the container of the on-screen buttons, or null while the buttons are hidden by the settings.
     let buttonContainer = null;
+
+    // Holds references to the Freeform Zoom vertical slider elements and drag state.
+    let sliderFillEl = null;
+    let sliderThumbEl = null;
+    let sliderDragging = false;
 
     // Holds the timer that hides the on-screen buttons after a period without interaction.
     let hideTimer = null;
@@ -198,7 +259,8 @@
         syncFeature(startGhostGuard, inFullscreen);
         syncFeature(startGestures, inFullscreen && settings.pinchGestures);
         syncFeature(startLongPress, inFullscreen && settings.longPressAction !== 'off');
-        syncFeature(startButtons, inFullscreen && !settings.hideButtons);
+        syncFeature(startFreeformPan, inFullscreen && zoomMode === ZOOM_FREEFORM);
+        syncFeature(startButtons, inFullscreen && (!settings.hideButtons || zoomMode === ZOOM_FREEFORM));
     }
 
     // ---- Site matching ---------------------------------------------------
@@ -227,6 +289,11 @@
     }
 
     // ---- Page helpers ----------------------------------------------------
+
+    // Clamps a number between min and max.
+    function clampValue(value, min, max) {
+        return Math.min(max, Math.max(min, value));
+    }
 
     // Finds the video inside a root element. When several videos exist, it returns the one with the largest area.
     function findVideo(root) {
@@ -370,6 +437,9 @@
         if (mode === ZOOM_LETTERBOX && is16By9(videoRatio)) {
             return LETTERBOX_SCALE;
         }
+        if (mode === ZOOM_FREEFORM) {
+            return freeformScale;
+        }
         return 1;
     }
 
@@ -381,6 +451,26 @@
         const x = videoRect.left + videoRect.width / 2 - targetRect.left;
         const y = videoRect.top + videoRect.height / 2 - targetRect.top;
         return `${x}px ${y}px`;
+    }
+
+    // Returns the unscaled video dimensions and maximum pan offsets in pixels for a given scale.
+    function getFreeformGeometry(video, scale) {
+        const rect = video.getBoundingClientRect();
+        if (!rect.width || !rect.height) return null;
+        const currentScale = zoomMode === ZOOM_FREEFORM ? appliedFreeformScale : 1;
+        const unscaledWidth = rect.width / currentScale;
+        const unscaledHeight = rect.height / currentScale;
+        const maxPanX = Math.max(0, (unscaledWidth * scale - window.innerWidth) / 2);
+        const maxPanY = Math.max(0, (unscaledHeight * scale - window.innerHeight) / 2);
+        return { unscaledWidth, unscaledHeight, maxPanX, maxPanY };
+    }
+
+    // Resets in-memory Freeform Zoom parameters back to defaults.
+    function resetFreeformStateValues() {
+        freeformScale = FREEFORM_DEFAULT_ZOOM;
+        appliedFreeformScale = 1;
+        freeformNormX = 0;
+        freeformNormY = 0;
     }
 
     // ---- Zoom application ------------------------------------------------
@@ -408,57 +498,110 @@
         }
     }
 
-    // Applies a zoom mode to the fullscreen video. A mode that does not reach the zoom threshold leaves the video unzoomed.
+    // Updates the Freeform Zoom scale and normalized pan coordinates directly without animation.
+    function applyFreeformTransform(nextScale, nextPxX, nextPxY) {
+        const video = fullscreenEl && findVideo(fullscreenEl);
+        if (!video) return;
+        const target = getZoomTarget(video);
+        const clampedScale = clampValue(nextScale, FREEFORM_MIN_ZOOM, FREEFORM_MAX_ZOOM);
+        const geom = getFreeformGeometry(video, clampedScale);
+        if (!geom) return;
+
+        const { unscaledWidth, unscaledHeight, maxPanX, maxPanY } = geom;
+        const clampedX = clampValue(nextPxX, -maxPanX, maxPanX);
+        const clampedY = clampValue(nextPxY, -maxPanY, maxPanY);
+
+        clearTimeout(zoomCleanupTimer);
+        zoomCleanupTimer = null;
+        setStyle(target, 'transition', 'none');
+        setStyle(target, 'transform', `translate(${clampedX}px, ${clampedY}px) scale(${clampedScale})`);
+
+        freeformScale = clampedScale;
+        appliedFreeformScale = clampedScale;
+        freeformNormX = unscaledWidth ? clampedX / unscaledWidth : 0;
+        freeformNormY = unscaledHeight ? clampedY / unscaledHeight : 0;
+
+        updateFreeformSlider();
+    }
+
+    // Applies a zoom mode to the fullscreen video. A mode that does not reach the zoom threshold leaves the video unzoomed (except Freeform Zoom which allows 1X).
     function applyZoom(mode, animate) {
         const video = fullscreenEl && findVideo(fullscreenEl);
         if (!video) return;
         const target = getZoomTarget(video);
         const scale = getZoomScale(mode, video);
         const wasZoomed = zoomMode !== ZOOM_NONE;
+        const shouldZoom = mode === ZOOM_FREEFORM || scale > ZOOM_THRESHOLD;
         clearTimeout(zoomCleanupTimer);
         zoomCleanupTimer = null;
 
         // Resets the target to its natural size and measures the transform origin from there.
         let origin = null;
-        if (scale > ZOOM_THRESHOLD) {
+        if (shouldZoom) {
             setStyle(target, 'transition', 'none');
             setStyle(target, 'transform', 'none');
+            appliedFreeformScale = 1;
             origin = getZoomOrigin(video, target);
         }
 
         if (origin) {
-            // Scales the target around the center of the video, with or without animation.
             setStyle(target, 'transform-origin', origin, true);
-            if (animate) {
-                setStyle(target, 'transition', ZOOM_TRANSITION);
-                void target.offsetWidth;
+            if (mode === ZOOM_FREEFORM) {
+                const geom = getFreeformGeometry(video, scale);
+                const pxX = geom ? clampValue(freeformNormX * geom.unscaledWidth, -geom.maxPanX, geom.maxPanX) : 0;
+                const pxY = geom ? clampValue(freeformNormY * geom.unscaledHeight, -geom.maxPanY, geom.maxPanY) : 0;
+                if (geom) {
+                    freeformNormX = geom.unscaledWidth ? pxX / geom.unscaledWidth : 0;
+                    freeformNormY = geom.unscaledHeight ? pxY / geom.unscaledHeight : 0;
+                }
+                if (animate) {
+                    setStyle(target, 'transition', ZOOM_TRANSITION);
+                    void target.offsetWidth;
+                }
+                setStyle(target, 'transform', `translate(${pxX}px, ${pxY}px) scale(${scale})`);
+                appliedFreeformScale = scale;
+            } else {
+                appliedFreeformScale = 1;
+                if (animate) {
+                    setStyle(target, 'transition', ZOOM_TRANSITION);
+                    void target.offsetWidth;
+                }
+                setStyle(target, 'transform', `scale(${scale})`);
             }
-            setStyle(target, 'transform', `scale(${scale})`);
             zoomMode = mode;
         } else {
             // Leaves the video unzoomed and undoes any change that was made while measuring.
+            appliedFreeformScale = 1;
             zoomMode = ZOOM_NONE;
-            if (wasZoomed || scale > ZOOM_THRESHOLD) clearZoom(target, animate && wasZoomed);
+            if (wasZoomed || shouldZoom) clearZoom(target, animate && wasZoomed);
         }
+        syncFeatures();
         updateButtons();
     }
 
     // Stores the zoom mode that the user chose, so that the next fullscreen session can pick up where this one left off.
-    // Nothing is stored outside Remember mode.
+    // Nothing is stored outside Remember mode, and Freeform Zoom is always omitted.
     function saveZoomMode(mode) {
-        if (settings.fillMode !== 'remember') return;
+        if (settings.fillMode !== 'remember' || mode === ZOOM_FREEFORM) return;
         lastZoomMode = mode;
         chrome.storage.local.set({ [LAST_ZOOM_STORAGE_KEY]: mode });
     }
 
     // Applies a zoom mode that the user requested. The animation follows the zoom animation setting.
     // The zoom mode is remembered only when the request changed it, so that a request that cannot zoom the video does not erase the remembered mode.
-    // The user's choice replaces any pending automatic zoom. The automatic zoom and the layout refreshes never reach this function, so only the user's own choices are remembered.
+    // Freeform Zoom is completely omitted from Remember state so entering or resetting it never writes to storage.
     function setZoom(mode) {
         pendingZoomMode = ZOOM_NONE;
         const previousMode = zoomMode;
+        if (mode === ZOOM_FREEFORM && previousMode !== ZOOM_FREEFORM) {
+            resetFreeformStateValues();
+        } else if (mode === ZOOM_NONE && previousMode === ZOOM_FREEFORM) {
+            resetFreeformStateValues();
+        }
         applyZoom(mode, settings.zoomAnimation);
-        if (zoomMode !== previousMode) saveZoomMode(zoomMode);
+        if (zoomMode !== previousMode && zoomMode !== ZOOM_FREEFORM && previousMode !== ZOOM_FREEFORM) {
+            saveZoomMode(zoomMode);
+        }
     }
 
     // Switches a zoom mode on when no zoom is active, and switches it off when it is the active mode.
@@ -631,6 +774,7 @@
             hidingTouches = false;
             firstTouch = { target: event.target, touch: event.changedTouches[0] };
             pinchStartDistance = null;
+            freeformPinchPrev = null;
             return;
         }
 
@@ -645,12 +789,18 @@
         if (event.touches.length === 2) {
             pinchStartDistance = touchDistance(event.touches[0], event.touches[1]);
             gestureDone = false;
+            freeformPinchPrev = {
+                dist: pinchStartDistance,
+                midX: (event.touches[0].clientX + event.touches[1].clientX) / 2,
+                midY: (event.touches[0].clientY + event.touches[1].clientY) / 2,
+            };
         } else {
             pinchStartDistance = null;
+            freeformPinchPrev = null;
         }
     }
 
-    // Zooms in when the fingers spread apart and zooms out when they pinch together, once per gesture.
+    // Zooms in when the fingers spread apart and zooms out when they pinch together, or zooms/pans continuously in Freeform Zoom mode.
     // Keeps hiding leftover single-finger movement after a pinch until every finger lifts, so it is not read as a swipe.
     function onTouchMove(event) {
         if (!event.isTrusted) return;
@@ -659,7 +809,40 @@
 
         armGhostGuard();
         blockTouchEvent(event);
-        if (event.touches.length !== 2 || pinchStartDistance === null || gestureDone) return;
+        if (event.touches.length !== 2) return;
+
+        if (zoomMode === ZOOM_FREEFORM) {
+            const dist = touchDistance(event.touches[0], event.touches[1]);
+            const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2;
+            const midY = (event.touches[0].clientY + event.touches[1].clientY) / 2;
+            if (freeformPinchPrev && freeformPinchPrev.dist > 0 && dist > 0) {
+                const video = fullscreenEl && findVideo(fullscreenEl);
+                const geom = video && getFreeformGeometry(video, freeformScale);
+                if (geom) {
+                    const nextScale = clampValue(
+                        freeformScale * (dist / freeformPinchPrev.dist),
+                        FREEFORM_MIN_ZOOM,
+                        FREEFORM_MAX_ZOOM
+                    );
+                    const ratio = nextScale / freeformScale;
+                    const cx = window.innerWidth / 2;
+                    const cy = window.innerHeight / 2;
+                    const m0x = freeformPinchPrev.midX - cx;
+                    const m0y = freeformPinchPrev.midY - cy;
+                    const m1x = midX - cx;
+                    const m1y = midY - cy;
+                    const curPxX = freeformNormX * geom.unscaledWidth;
+                    const curPxY = freeformNormY * geom.unscaledHeight;
+                    const nextPxX = m1x - ratio * (m0x - curPxX);
+                    const nextPxY = m1y - ratio * (m0y - curPxY);
+                    applyFreeformTransform(nextScale, nextPxX, nextPxY);
+                }
+            }
+            freeformPinchPrev = { dist, midX, midY };
+            return;
+        }
+
+        if (pinchStartDistance === null || gestureDone) return;
         const delta = touchDistance(event.touches[0], event.touches[1]) - pinchStartDistance;
         if (zoomMode === ZOOM_NONE && delta > PINCH_THRESHOLD) {
             setZoom(ZOOM_FILL);
@@ -676,6 +859,7 @@
         if (event.touches.length < 2) {
             pinchStartDistance = null;
             gestureDone = false;
+            freeformPinchPrev = null;
         }
 
         // An ending event no longer lists the lifted fingers in touches, so those are added back.
@@ -759,10 +943,107 @@
             touchPointers.clear();
             pinchStartDistance = null;
             gestureDone = false;
+            freeformPinchPrev = null;
             hidingTouches = false;
             hidingPointers = false;
             firstTouch = null;
             firstPointer = null;
+        });
+    }
+
+    // ---- Feature: Freeform mouse drag panning ----------------------------
+
+    // Enables left-click + drag panning across the fullscreen player while in Freeform Zoom mode.
+    function startFreeformPan(signal) {
+        let dragPointerId = null;
+        let dragStartX = 0;
+        let dragStartY = 0;
+        let dragStartPxX = 0;
+        let dragStartPxY = 0;
+        let isDragging = false;
+        let suppressDragClick = false;
+        let suppressDragClickTimer = null;
+
+        function clearSuppressDragClick() {
+            clearTimeout(suppressDragClickTimer);
+            suppressDragClickTimer = null;
+            suppressDragClick = false;
+        }
+
+        function finishDrag() {
+            dragPointerId = null;
+            if (isDragging) {
+                isDragging = false;
+                if (fullscreenEl) restoreStyle(fullscreenEl, 'cursor');
+            }
+        }
+
+        function onPanPointerDown(event) {
+            if (!event.isTrusted || event.button !== 0 || event.pointerType === 'touch') return;
+            if (dragPointerId !== null) return;
+            if (buttonContainer && event.target instanceof Node && buttonContainer.contains(event.target)) return;
+            if (findFullscreenButton(event)) return;
+
+            const video = fullscreenEl && findVideo(fullscreenEl);
+            const geom = video && getFreeformGeometry(video, freeformScale);
+            if (!geom) return;
+
+            clearSuppressDragClick();
+            dragPointerId = event.pointerId;
+            dragStartX = event.clientX;
+            dragStartY = event.clientY;
+            dragStartPxX = freeformNormX * geom.unscaledWidth;
+            dragStartPxY = freeformNormY * geom.unscaledHeight;
+            isDragging = false;
+        }
+
+        function onPanPointerMove(event) {
+            if (!event.isTrusted || event.pointerId !== dragPointerId) return;
+            if ((event.buttons & 1) === 0) {
+                finishDrag();
+                return;
+            }
+            const deltaX = event.clientX - dragStartX;
+            const deltaY = event.clientY - dragStartY;
+            if (!isDragging) {
+                if (Math.hypot(deltaX, deltaY) < FREEFORM_DRAG_THRESHOLD) return;
+                isDragging = true;
+                setStyle(fullscreenEl, 'cursor', 'grabbing', true);
+            }
+            if (event.cancelable) event.preventDefault();
+            event.stopPropagation();
+            applyFreeformTransform(freeformScale, dragStartPxX + deltaX, dragStartPxY + deltaY);
+        }
+
+        function onPanPointerUp(event) {
+            if (!event.isTrusted || event.pointerId !== dragPointerId) return;
+            const wasDragging = isDragging;
+            finishDrag();
+            if (!wasDragging) return;
+
+            if (event.cancelable) event.preventDefault();
+            event.stopPropagation();
+            suppressDragClick = true;
+            clearTimeout(suppressDragClickTimer);
+            suppressDragClickTimer = setTimeout(clearSuppressDragClick, 200);
+        }
+
+        function onPanClick(event) {
+            if (!suppressDragClick) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            clearSuppressDragClick();
+        }
+
+        listenCapture(fullscreenEl, 'pointerdown', onPanPointerDown, signal);
+        listenCapture(window, 'pointermove', onPanPointerMove, signal, false);
+        listenCapture(window, 'pointerup', onPanPointerUp, signal, false);
+        listenCapture(window, 'pointercancel', onPanPointerUp, signal);
+        listenCapture(fullscreenEl, 'click', onPanClick, signal, false);
+
+        onStop(signal, () => {
+            finishDrag();
+            clearSuppressDragClick();
         });
     }
 
@@ -827,8 +1108,8 @@
             longPressTimer = null;
             suppressLongPressRelease = true;
             if (navigator.vibrate) navigator.vibrate(LONG_PRESS_VIBRATION_MS);
-            const mode = settings.longPressAction === 'fill' ? ZOOM_FILL : ZOOM_LETTERBOX;
-            setZoom(zoomMode === ZOOM_NONE ? mode : ZOOM_NONE);
+            const mode = LONG_PRESS_ZOOM_MODES[settings.longPressAction];
+            if (mode !== undefined) setZoom(zoomMode === ZOOM_NONE ? mode : ZOOM_NONE);
             abandonLongPressTouch();
         }, LONG_PRESS_MS);
     }
@@ -924,7 +1205,7 @@
         if (!hideTimer) hideTimer = setTimeout(onHideTimer, UI_HIDE_DELAY);
     }
 
-    // Hides the buttons once the interaction delay has passed, unless the pointer or the keyboard focus is on them.
+    // Hides the buttons once the interaction delay has passed, unless the pointer, keyboard focus, or slider drag is active on them.
     function onHideTimer() {
         hideTimer = null;
         if (!buttonContainer) return;
@@ -933,7 +1214,7 @@
             hideTimer = setTimeout(onHideTimer, remaining);
             return;
         }
-        if (buttonContainer.matches(':hover, :focus-within')) return;
+        if (buttonContainer.matches(':hover, :focus-within') || sliderDragging) return;
         buttonContainer.style.opacity = '0';
         buttonContainer.style.visibility = 'hidden';
     }
@@ -944,6 +1225,108 @@
         buttonContainer.style.opacity = '1';
         buttonContainer.style.visibility = 'visible';
         markActivity();
+    }
+
+    // Updates the visual fill and thumb position of the Freeform Zoom vertical slider using a logarithmic scale.
+    function updateFreeformSlider() {
+        if (!sliderFillEl || !sliderThumbEl) return;
+        const ratio = clampValue(
+            Math.log(freeformScale / FREEFORM_MIN_ZOOM) / Math.log(FREEFORM_MAX_ZOOM / FREEFORM_MIN_ZOOM),
+            0,
+            1
+        );
+        const pct = `${ratio * 100}%`;
+        sliderFillEl.style.height = pct;
+        sliderThumbEl.style.bottom = pct;
+    }
+
+    // Creates the vertical zoom slider shown below the Reset button in Freeform Zoom mode.
+    function createFreeformSlider() {
+        const wrapper = document.createElement('div');
+        wrapper.style.cssText = SLIDER_WRAPPER_STYLE;
+        wrapper.setAttribute('role', 'slider');
+        wrapper.setAttribute('aria-label', 'Freeform Zoom level');
+        wrapper.setAttribute('aria-valuemin', String(FREEFORM_MIN_ZOOM));
+        wrapper.setAttribute('aria-valuemax', String(FREEFORM_MAX_ZOOM));
+        wrapper.setAttribute('aria-valuenow', String(freeformScale));
+        wrapper.tabIndex = 0;
+
+        const track = document.createElement('div');
+        track.style.cssText = SLIDER_TRACK_STYLE;
+
+        const fill = document.createElement('div');
+        fill.style.cssText = SLIDER_FILL_STYLE;
+
+        const thumb = document.createElement('div');
+        thumb.style.cssText = SLIDER_THUMB_STYLE;
+
+        track.appendChild(fill);
+        track.appendChild(thumb);
+        wrapper.appendChild(track);
+
+        sliderFillEl = fill;
+        sliderThumbEl = thumb;
+        updateFreeformSlider();
+
+        function applyClientY(clientY) {
+            const rect = track.getBoundingClientRect();
+            if (!rect.height) return;
+            const ratio = clampValue((rect.bottom - clientY) / rect.height, 0, 1);
+            const nextScale = FREEFORM_MIN_ZOOM * Math.pow(FREEFORM_MAX_ZOOM / FREEFORM_MIN_ZOOM, ratio);
+            wrapper.setAttribute('aria-valuenow', nextScale.toFixed(2));
+            const video = fullscreenEl && findVideo(fullscreenEl);
+            const geom = video && getFreeformGeometry(video, freeformScale);
+            const curPxX = geom ? freeformNormX * geom.unscaledWidth : 0;
+            const curPxY = geom ? freeformNormY * geom.unscaledHeight : 0;
+            applyFreeformTransform(nextScale, curPxX, curPxY);
+        }
+
+        const highlight = () => {
+            wrapper.style.opacity = '1';
+            showButtons();
+        };
+        const dim = () => {
+            if (!sliderDragging) wrapper.style.opacity = '0.4';
+            markActivity();
+        };
+        for (const type of ['mouseenter', 'focus']) wrapper.addEventListener(type, highlight);
+        for (const type of ['mouseleave', 'blur']) wrapper.addEventListener(type, dim);
+
+        wrapper.addEventListener('pointerdown', (event) => {
+            if (!event.isTrusted || (event.pointerType === 'mouse' && event.button !== 0)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            wrapper.setPointerCapture(event.pointerId);
+            sliderDragging = true;
+            wrapper.style.opacity = '1';
+            showButtons();
+            applyClientY(event.clientY);
+        });
+
+        wrapper.addEventListener('pointermove', (event) => {
+            if (!sliderDragging) return;
+            event.preventDefault();
+            event.stopPropagation();
+            showButtons();
+            applyClientY(event.clientY);
+        });
+
+        const endSliderDrag = (event) => {
+            if (!sliderDragging) return;
+            if (event.cancelable) event.preventDefault();
+            event.stopPropagation();
+            sliderDragging = false;
+            if (!wrapper.matches(':hover, :focus-within')) wrapper.style.opacity = '0.4';
+            markActivity();
+        };
+        wrapper.addEventListener('pointerup', endSliderDrag);
+        wrapper.addEventListener('pointercancel', endSliderDrag);
+
+        for (const type of ['click', 'mousedown', 'mouseup', 'touchstart', 'touchmove', 'touchend']) {
+            wrapper.addEventListener(type, (event) => event.stopPropagation(), { passive: false });
+        }
+
+        return wrapper;
     }
 
     // Creates the on-screen button that selects a zoom mode.
@@ -978,18 +1361,30 @@
         return button;
     }
 
-    // Shows the buttons that fit the current state: the reset button while zoomed, otherwise every zoom that reaches the zoom threshold.
-    // The buttons are rebuilt only when this set changes, so that hover and focus survive unrelated updates.
+    // Shows the buttons that fit the current state: the reset button while zoomed (plus the vertical slider in Freeform Zoom mode),
+    // otherwise every available zoom option with Freeform Zoom below Fill Screen and Remove Letterboxing.
+    // The buttons are rebuilt only when this set changes, so that hover, focus, and slider dragging survive unrelated updates.
     function updateButtons() {
         if (!buttonContainer) return;
         const video = findVideo(fullscreenEl);
+        const isFreeform = zoomMode === ZOOM_FREEFORM;
         const modes = zoomMode !== ZOOM_NONE
             ? [ZOOM_NONE]
-            : [ZOOM_FILL, ZOOM_LETTERBOX].filter((mode) => video && getZoomScale(mode, video) > ZOOM_THRESHOLD);
-        const key = modes.join();
-        if (buttonContainer.dataset.modes === key) return;
+            : [ZOOM_FILL, ZOOM_LETTERBOX, ZOOM_FREEFORM].filter(
+                (mode) => video && (mode === ZOOM_FREEFORM || getZoomScale(mode, video) > ZOOM_THRESHOLD)
+            );
+        const key = `${modes.join()}|${isFreeform ? 1 : 0}`;
+        if (buttonContainer.dataset.modes === key) {
+            if (isFreeform) updateFreeformSlider();
+            return;
+        }
         buttonContainer.dataset.modes = key;
-        buttonContainer.replaceChildren(...modes.map(createButton));
+        sliderFillEl = null;
+        sliderThumbEl = null;
+        sliderDragging = false;
+        const children = modes.map(createButton);
+        if (isFreeform) children.push(createFreeformSlider());
+        buttonContainer.replaceChildren(...children);
     }
 
     // Adds the on-screen buttons to the fullscreen element. Stopping it removes them again.
@@ -1005,6 +1400,9 @@
         onStop(signal, () => {
             clearTimeout(hideTimer);
             hideTimer = null;
+            sliderFillEl = null;
+            sliderThumbEl = null;
+            sliderDragging = false;
             buttonContainer.remove();
             buttonContainer = null;
         });
@@ -1028,6 +1426,7 @@
         fullscreenEl = null;
         zoomMode = ZOOM_NONE;
         pendingZoomMode = ZOOM_NONE;
+        appliedFreeformScale = 1;
         syncFeatures();
     }
 
