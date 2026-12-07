@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Fill Screen Anywhere",
-  "version": "4.0",
+  "version": "4.1",
   "author": "Farid Zelli",
   "homepage_url": "https://github.com/FaridZelli/FillScreenAnywhere",
-  "description": "Zoom into videos on almost any website.",
+  "description": "Remove black bars and zoom into videos on almost any website.",
   "minimum_chrome_version": "121",
   "icons": {
     "16": "fillscreenanywhere.svg",

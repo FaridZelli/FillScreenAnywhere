@@ -6,6 +6,15 @@
 // Sets the distance, in pixels, that two fingers must travel before a pinch gesture is recognized.
 const PINCH_THRESHOLD = 40;
 
+// Sets how long, in milliseconds, two fingers must be held on the screen to toggle Remove Letterboxing.
+const TWO_FINGER_HOLD_MS = 550;
+
+// Sets the maximum distance, in pixels, either finger may drift before a pending two-finger hold is cancelled.
+const TWO_FINGER_HOLD_MOVE_TOLERANCE = 20;
+
+// Sets the length, in milliseconds, of the haptic feedback that confirms a two-finger hold on devices that support it.
+const TWO_FINGER_HOLD_VIBRATION_MS = 30;
+
 // Sets how long, in milliseconds, a fullscreen button must be held to count as a long press.
 const LONG_PRESS_MS = 550;
 

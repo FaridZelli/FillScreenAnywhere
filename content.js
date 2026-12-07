@@ -174,8 +174,14 @@
     // Holds the distance between the two fingers when the current pinch started.
     let pinchStartDistance = null;
 
-    // Tells whether the current pinch has already triggered its zoom.
+    // Tells whether the current pinch or two-finger hold has already triggered its zoom.
     let gestureDone = false;
+
+    // Holds the timer that recognizes a two-finger press-and-hold gesture.
+    let twoFingerHoldTimer = null;
+
+    // Maps each tracked touch identifier to its starting { x, y } coordinates during a two-finger hold.
+    let twoFingerHoldStarts = null;
 
     // Holds the previous two-finger pinch distance and midpoint during Freeform Zoom touch navigation.
     let freeformPinchPrev = null;
@@ -547,6 +553,7 @@
         if (origin) {
             setStyle(target, 'transform-origin', origin, true);
             if (mode === ZOOM_FREEFORM) {
+                cancelTwoFingerHold();
                 const geom = getFreeformGeometry(video, scale);
                 const pxX = geom ? clampValue(freeformNormX * geom.unscaledWidth, -geom.maxPanX, geom.maxPanX) : 0;
                 const pxY = geom ? clampValue(freeformNormY * geom.unscaledHeight, -geom.maxPanY, geom.maxPanY) : 0;
@@ -765,6 +772,52 @@
         if (touch) abandonPageTouch(touch.target, touch.touch);
     }
 
+    // Cancels a pending two-finger hold gesture.
+    function cancelTwoFingerHold() {
+        clearTimeout(twoFingerHoldTimer);
+        twoFingerHoldTimer = null;
+        twoFingerHoldStarts = null;
+    }
+
+    // Starts the two-finger hold timer when two fingers touch down outside Freeform Zoom mode.
+    function startTwoFingerHold(touches) {
+        cancelTwoFingerHold();
+        if (zoomMode === ZOOM_FREEFORM || touches.length !== 2) return;
+        twoFingerHoldStarts = new Map();
+        for (const touch of touches) {
+            twoFingerHoldStarts.set(touch.identifier, { x: touch.clientX, y: touch.clientY });
+        }
+        twoFingerHoldTimer = setTimeout(() => {
+            twoFingerHoldTimer = null;
+            twoFingerHoldStarts = null;
+            if (!fullscreenEl || zoomMode === ZOOM_FREEFORM) return;
+            if (zoomMode === ZOOM_LETTERBOX) {
+                gestureDone = true;
+                if (navigator.vibrate) navigator.vibrate(TWO_FINGER_HOLD_VIBRATION_MS);
+                setZoom(ZOOM_NONE);
+            } else if (zoomMode === ZOOM_NONE || zoomMode === ZOOM_FILL) {
+                const video = findVideo(fullscreenEl);
+                if (!video || getZoomScale(ZOOM_LETTERBOX, video) <= ZOOM_THRESHOLD) return;
+                gestureDone = true;
+                if (navigator.vibrate) navigator.vibrate(TWO_FINGER_HOLD_VIBRATION_MS);
+                setZoom(ZOOM_LETTERBOX);
+            }
+        }, TWO_FINGER_HOLD_MS);
+    }
+
+    // Tells whether either finger has moved beyond the drift tolerance since the two-finger hold began.
+    function hasTwoFingerHoldDrifted(touches) {
+        if (!twoFingerHoldStarts || touches.length !== 2) return true;
+        for (const touch of touches) {
+            const start = twoFingerHoldStarts.get(touch.identifier);
+            if (!start) return true;
+            if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > TWO_FINGER_HOLD_MOVE_TOLERANCE) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Tracks touch starts for both pinch zooming and multi-finger gesture blocking.
     // Remembers the first finger so cancelPageTouch can cancel it if a second finger lands, and hides all multi-finger events from the page.
     function onTouchStart(event) {
@@ -775,6 +828,7 @@
             firstTouch = { target: event.target, touch: event.changedTouches[0] };
             pinchStartDistance = null;
             freeformPinchPrev = null;
+            cancelTwoFingerHold();
             return;
         }
 
@@ -794,9 +848,11 @@
                 midX: (event.touches[0].clientX + event.touches[1].clientX) / 2,
                 midY: (event.touches[0].clientY + event.touches[1].clientY) / 2,
             };
+            startTwoFingerHold(event.touches);
         } else {
             pinchStartDistance = null;
             freeformPinchPrev = null;
+            cancelTwoFingerHold();
         }
     }
 
@@ -842,12 +898,18 @@
             return;
         }
 
+        if (twoFingerHoldTimer && hasTwoFingerHoldDrifted(event.touches)) {
+            cancelTwoFingerHold();
+        }
+
         if (pinchStartDistance === null || gestureDone) return;
         const delta = touchDistance(event.touches[0], event.touches[1]) - pinchStartDistance;
         if (zoomMode === ZOOM_NONE && delta > PINCH_THRESHOLD) {
+            cancelTwoFingerHold();
             setZoom(ZOOM_FILL);
             gestureDone = true;
         } else if (zoomMode !== ZOOM_NONE && delta < -PINCH_THRESHOLD) {
+            cancelTwoFingerHold();
             setZoom(ZOOM_NONE);
             gestureDone = true;
         }
@@ -860,6 +922,7 @@
             pinchStartDistance = null;
             gestureDone = false;
             freeformPinchPrev = null;
+            cancelTwoFingerHold();
         }
 
         // An ending event no longer lists the lifted fingers in touches, so those are added back.
@@ -923,7 +986,7 @@
         }
     }
 
-    // Listens for pinch gestures on the fullscreen element, blocks competing page multi-touch gestures, and disables the browser's own touch handling there.
+    // Listens for pinch and two-finger hold gestures on the fullscreen element, blocks competing page multi-touch gestures, and disables the browser's own touch handling there.
     function startGestures(signal) {
         const video = findVideo(fullscreenEl);
         if (video) setStyle(video, 'touch-action', 'none', true);
@@ -940,6 +1003,7 @@
 
         onStop(signal, () => {
             restoreProperty('touch-action');
+            cancelTwoFingerHold();
             touchPointers.clear();
             pinchStartDistance = null;
             gestureDone = false;
@@ -1175,15 +1239,16 @@
     }
 
     // Swallows the context menus and clicks that the browser synthesizes from touch gestures that the extension owns.
-    // A pinch hides its touch events from the page, which also hides the finger movement from the browser's own gesture detection.
+    // A pinch or two-finger hold hides its touch events from the page, which also hides the finger movement from the browser's own gesture detection.
     // The browser then reports a long press 500 ms in, or a tap when the fingers lift, and players such as YouTube's desktop player answer with their own menu or a play/pause.
     // Context menus are also swallowed while a long press on a fullscreen button is pending or has just triggered.
     function onGhostEvent(event) {
         if (!event.isTrusted) return;
         if (buttonContainer && event.target instanceof Node && buttonContainer.contains(event.target)) return;
         const afterGesture = performance.now() < ghostGuardUntil;
+        const duringHold = Boolean(twoFingerHoldTimer);
         const duringLongPress = event.type === 'contextmenu' && Boolean(longPressState || suppressLongPressRelease);
-        if (!afterGesture && !duringLongPress) return;
+        if (!afterGesture && !duringHold && !duringLongPress) return;
         if (event.cancelable) event.preventDefault();
         event.stopImmediatePropagation();
     }

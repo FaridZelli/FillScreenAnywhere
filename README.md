@@ -21,7 +21,9 @@ Works on Firefox and Chromium (see [releases](https://github.com/FaridZelli/Fill
 > On hardened browsers, enable the "Allow for all sites" permission after installation.
 
 ## Mobile usage
-- Pinch in and out on your screen or hold the full screen button to toggle zoom.
+- Pinch in and out to fill the screen.
+- Tap and hold with two fingers to remove letterboxing.
+- Hold the full screen button to zoom and pan freely.
 
 ## Desktop usage
 - Look for the controls on the right side.
