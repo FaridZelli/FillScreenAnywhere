@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    padding: 16px;
+    background: #1c1c1e;
+    color: #f2f2f2;
+    font: 14px/1.4 "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .popup-content {
+    width: 100%;
+    min-width: 360px;
+    max-width: 360px;
+  }
+
+  h1 {
+    font-size: 1.5em;
+    margin: 0 0 0.4em;
+    font-weight: 600;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .seg-label {
+    margin-bottom: 0.45em;
+  }
+
+  .seg {
+    display: flex;
+    background: #2c2c2e;
+    border-radius: 8px;
+    margin-bottom: 1em;
+  }
+
+  .seg button {
+    flex: 1;
+    padding: 0.5em 0;
+    border: 0;
+    background: transparent;
+    color: #9a9a9e;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.92em;
+    line-height: 1.2;
+    font-weight: 500;
+    transition: background-color 0.3s ease, color 0.3s ease;
+  }
+
+  #longPressOff {
+    flex: calc(2 / 5);
+  }
+
+  .seg button.active {
+    background: #ff5500;
+    color: #fff;
+  }
+
+  textarea {
+    width: 100%;
+    min-height: 8.5em;
+    resize: none;
+    background: #2c2c2e;
+    color: #f2f2f2;
+    border: 1px solid #3a3a3c;
+    border-radius: 8px;
+    padding: 0.65em;
+    font: 0.92em/1.4 monospace;
+    transition: border-color 0.3s ease;
+  }
+
+  textarea:focus {
+    border-color: #ffffff;
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.15);
+  }
+
+  .hint {
+    color: #8e8e93;
+    font-size: 0.85em;
+    margin: 0.25em 0 1em;
+    white-space: pre-line;
+  }
+
+  .hint-list {
+    color: #8e8e93;
+    font-size: 0.85em;
+    margin: 1em 0 1em;
+  }
+
+  hr {
+    border: 0;
+    border-top: 1px solid #2c2c2e;
+    margin: 1em 0;
+  }
+
+  .switch {
+    position: relative;
+    display: inline-block;
+    width: 36px;
+    height: 21px;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  .switch input {
+    position: absolute;
+    opacity: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    cursor: pointer;
+  }
+
+  .slider {
+    position: absolute;
+    inset: 0;
+    background: #3a3a3c;
+    border-radius: 999px;
+    transition: .2s;
+    pointer-events: none;
+  }
+
+  .slider::before {
+    content: "";
+    position: absolute;
+    width: 17px;
+    height: 17px;
+    left: 2px;
+    top: 2px;
+    background: #fff;
+    border-radius: 50%;
+    transition: .2s;
+  }
+
+  input:checked + .slider {
+    background: #ff5500;
+  }
+
+  input:checked + .slider::before {
+    transform: translateX(15px);
+  }
+
+  .restore-btn {
+    width: 100%;
+    padding: 0.65em 0;
+    background: #2c2c2e;
+    color: #ff5500;
+    border: 1px solid #3a3a3c;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 0.92em;
+    font-weight: 600;
+    transition: background-color 0.3s ease, border-color 0.3s ease;
+  }
+
+  @media (hover: hover) {
+    .restore-btn:hover {
+      background: #3a3a3c;
+      border-color: #4a4a4c;
+    }
+  }
+
+  .restore-btn:active {
+    background: #3a3a3c;
+    border-color: #4a4a4c;
+  }
+
+  details.advanced-options summary {
+    cursor: pointer;
+    font-weight: 500;
+    color: #ff5500;
+    user-select: none;
+    outline: none;
+    list-style: none;
+    padding-bottom: 0.25em;
+  }
+
+  details.advanced-options summary::-webkit-details-marker {
+    display: none;
+  }
+
+  details.advanced-options summary::marker {
+    content: "";
+    display: none;
+  }
+
+  details.advanced-options summary::before {
+    content: "▶ ";
+    display: inline-block;
+    transition: transform 0.2s;
+    margin-right: 4px;
+  }
+
+  details.advanced-options[open] summary::before {
+    transform: rotate(90deg);
+  }
+
+  details.advanced-options .hint:last-child {
+    margin-bottom: 0;
+  }
+
+  html.is-small body {
+    min-height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+             max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+    font-size: 16px;
+  }
+
+  html.is-small .popup-content {
+    width: 100%;
+    max-width: 420px;
+  }
+
+  html.is-small .switch {
+    width: 46px;
+    height: 26px;
+  }
+
+  html.is-small .slider::before {
+    width: 22px;
+    height: 22px;
+  }
+
+  html.is-small input:checked + .slider::before {
+    transform: translateX(20px);
+  }
+
+  .github-link {
+    display: inline-block;
+    margin: 0 0 1em;
+    font-size: 1em;
+    text-decoration: none;
+  }
+
+  .github-link,
+  .github-link:visited,
+  .github-link:active {
+    color: cyan;
+    text-decoration: none;
+  }
+
+  .app-icon {
+    width: 3em;
+    height: 3em;
+    margin-bottom: 1em;
+    display: block;
+  }
+</style>
+</head>
+<body>
+  <div class="popup-content">
+    <img src="fillscreenanywhere.svg" alt="" class="app-icon">
+    <h1>Fill Screen Anywhere</h1>
+    <a href="https://github.com/FaridZelli/FillScreenAnywhere" target="_blank" class="github-link" id="openLink">Star on GitHub</a>
+
+    <div class="seg">
+      <button id="modeDeny" class="active">Deny list</button>
+      <button id="modeAllow">Allow list</button>
+    </div>
+
+    <textarea id="denyList" placeholder="example.com"></textarea>
+    <textarea id="allowList" placeholder="example.com" style="display:none"></textarea>
+    <div class="hint-list" id="listHint"></div>
+
+    <hr>
+
+    <div class="seg-label">Mode</div>
+    <div class="seg">
+      <button id="fillModeManual" class="active">Manual</button>
+      <button id="fillModeAuto">Auto Fill</button>
+      <button id="fillModeRemember">Remember</button>
+    </div>
+    <div class="hint" id="fillModeHint"></div>
+
+    <div class="seg-label">Background play</div>
+    <div class="seg">
+      <button id="bgPlayOff" class="active">Off</button>
+      <button id="bgPlayEverywhere">Everywhere</button>
+      <button id="bgPlayCustom">Custom</button>
+    </div>
+    <textarea id="backgroundPlayList" placeholder="example.com" style="display:none"></textarea>
+    <div class="hint" id="backgroundPlayHint"></div>
+
+    <hr>
+
+    <details class="advanced-options" id="advancedOptionsMenu">
+      <summary>Show advanced options</summary>
+
+      <hr>
+
+      <div class="seg-label">Long-press full screen button</div>
+      <div class="seg">
+        <button id="longPressFreeform">Freeform<br>Zoom</button>
+        <button id="longPressFill">Fill Screen</button>
+        <button id="longPressLetterbox">Remove<br>Letterboxing</button>
+        <button id="longPressOff">Off</button>
+      </div>
+      <div class="hint" id="longPressActionHint"></div>
+
+      <div class="row">
+        <label for="pinchGestures">Enable touchscreen gestures</label>
+        <div class="switch"><input type="checkbox" id="pinchGestures" checked><span class="slider"></span></div>
+      </div>
+      <div class="hint">Pinch in and out to fill the screen.<br>Tap and hold with two fingers to remove letterboxing.</div>
+
+      <div class="row">
+        <label for="zoomAnimation">Enable zoom animations</label>
+        <div class="switch"><input type="checkbox" id="zoomAnimation" checked><span class="slider"></span></div>
+      </div>
+      <div class="hint">Smoothly transition in and out of zoom states.</div>
+
+      <div class="row">
+        <label for="centerVideos">Center all videos</label>
+        <div class="switch"><input type="checkbox" id="centerVideos" checked><span class="slider"></span></div>
+      </div>
+      <div class="hint">Force viewport-fit=cover in all tabs.</div>
+
+      <div class="row">
+        <label for="limitCropAll">Limit maximum crop</label>
+        <div class="switch"><input type="checkbox" id="limitCropAll" checked><span class="slider"></span></div>
+      </div>
+      <div class="hint">Prevent excessive horizontal/vertical cropping.</div>
+
+      <div class="row">
+        <label for="hideCameraCutout">Hide camera cutout</label>
+        <div class="switch"><input type="checkbox" id="hideCameraCutout"><span class="slider"></span></div>
+      </div>
+      <div class="hint">Prevent horizontal cropping beyond 2:1.</div>
+
+      <div class="row">
+        <label for="allowVerticalCrop">Extended vertical crop</label>
+        <div class="switch"><input type="checkbox" id="allowVerticalCrop"><span class="slider"></span></div>
+      </div>
+      <div class="hint">Zoom into vertical content inside horizontal videos.</div>
+
+      <div class="row">
+        <label for="hideButtons">Hide on-screen buttons</label>
+        <div class="switch"><input type="checkbox" id="hideButtons"><span class="slider"></span></div>
+      </div>
+      <div class="hint">Do not show overlay buttons on the video player.</div>
+    </details>
+
+    <hr>
+
+    <button id="restoreDefaults" class="restore-btn">Restore Defaults</button>
+  </div>
+
+  <script src="defaults.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

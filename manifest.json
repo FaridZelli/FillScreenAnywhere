@@ -1,0 +1,78 @@
+{
+  "manifest_version": 3,
+  "name": "Fill Screen Anywhere",
+  "version": "4.2",
+  "author": "Farid Zelli",
+  "homepage_url": "https://github.com/FaridZelli/FillScreenAnywhere",
+  "description": "Remove black bars and zoom into videos on almost any website.",
+  "minimum_chrome_version": "121",
+  "icons": {
+    "16": "fillscreenanywhere.svg",
+    "32": "fillscreenanywhere.svg"
+  },
+
+  "permissions": ["storage"],
+
+  "action": {
+    "default_popup": "/popup.html",
+    "default_icon": {
+      "16": "fillscreenanywhere.svg",
+      "32": "fillscreenanywhere.svg"
+    }
+  },
+
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "FillScreenAnywhere@FaridZelli",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    },
+    "gecko_android": {}
+  },
+
+  "options_ui": {
+    "page": "/popup.html"
+  },
+
+  "background": {
+    "scripts": ["background.js"]
+  },
+
+  "commands": {
+    "fill-screen": {
+      "suggested_key": {
+        "default": "Ctrl+Alt+F"
+      },
+      "description": "Fill Screen"
+    },
+    "remove-letterbox": {
+      "suggested_key": {
+        "default": "Ctrl+Alt+L"
+      },
+      "description": "Remove Letterboxing"
+    },
+    "freeform-zoom": {
+      "suggested_key": {
+        "default": "Ctrl+Alt+U"
+      },
+      "description": "Freeform Zoom"
+    }
+  },
+
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["defaults.js", "content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["page-visibility-api.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    }
+  ]
+}
