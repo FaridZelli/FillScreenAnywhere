@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#ff5500"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  class="icon icon-tabler icons-tabler-outline icon-tabler-arrows-maximize">
+
+  <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+
+  <!-- Top-Right -->
+
+  <path d="M17 1h6v6" />
+  <path d="M23 2a6 7 0 0 0-5 6.5" />
+
+  <!-- Bottom-Left -->
+
+  <path d="M7 23h-6v-6" />
+  <path d="M1 22a6 6 0 0 0 5-6.5" />
+
+  <!-- Bottom-Right -->
+
+  <path d="M17 23h6v-6" />
+  <path d="M23 22a6 6 0 0 1-5-6.5" />
+
+  <!-- Top-Left -->
+
+  <path d="M7 1h-6v6" />
+  <path d="M1 2a6 7 0 0 1 5 6.5" />
+
+  <!-- Center Play Button -->
+
+  <path d="M10 8l6 4l-6 4z"
+    fill="#ff5500"
+    stroke-linejoin="round" />
+
+</svg>
